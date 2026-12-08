@@ -5,6 +5,9 @@ navigation:
 - page: Welcome to AIPerf Documentation
   path: index.md
 
+- page: Программа испытаний Cifra48
+  path: cifra48-benchmark-program.md
+
 - section: Getting Started
   contents:
   - page: Profiling with AIPerf

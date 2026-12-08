@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+include:
+  - project: infra/ci-templates
+    ref: e89450d2a516c0fc62d7a47b42bb3e99bd3c8219
+    file:
+      - /templates/build-image.yml
+      - /templates/deploy-compose.yml
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web")'
+
+stages: [check, build, deploy, benchmark]
+
+variables:
+  IMAGE_NAME: aiperf-cifra
+
+check:pilot:
+  extends: .buildkit-client
+  stage: check
+  timeout: 30m
+  script:
+    - bash deploy/ci/check.sh
+  artifacts:
+    when: always
+    paths: [artifacts/cifra48-check/]
+    expire_in: 7 days
+
+build:pilot:
+  extends: .build-image
+  needs: ["check:pilot"]
+  variables:
+    BUILD_DOCKERFILE: deploy/cifra48/Dockerfile
+    BUILD_TARGET: runtime
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
+      allow_failure: false
+
+deploy:pilot:
+  extends: .ssh-compose-deploy
+  needs: ["build:pilot"]
+  variables:
+    DEPLOY_HOST: "10.200.241.69"
+    DEPLOY_USE_SUDO: "1"
+  resource_group: aiperf-cifra-vm
+  environment:
+    name: benchmark-pilot
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
+      allow_failure: false
+
+benchmark:mock:
+  stage: benchmark
+  tags: [llm-autotests]
+  needs: ["deploy:pilot"]
+  resource_group: aiperf-cifra-vm
+  timeout: 10m
+  script:
+    - /opt/aiperf-cifra/current/run-mock.sh "mock-${CI_PIPELINE_ID}-${CI_JOB_ID}"
+  after_script:
+    - mkdir -p artifacts/mock
+    - cp -a "/opt/aiperf-cifra/results/mock-${CI_PIPELINE_ID}-${CI_JOB_ID}/." artifacts/mock/
+  artifacts:
+    when: always
+    paths: [artifacts/mock/]
+    expire_in: 7 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
+      allow_failure: false

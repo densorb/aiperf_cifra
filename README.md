@@ -245,6 +245,7 @@ Log File: /home/user/Code/aiperf/artifacts/granite4:350m-openai-chat-concurrency
 
 | Document | Purpose |
 |----------|---------|
+| [Программа испытаний Cifra48](docs/cifra48-benchmark-program.md) | План реализации: модели и контекст, ёмкость сервера, агенты, Nginx, dev provider и LiteLLM Router |
 | [Architecture](docs/architecture.md) | Three-plane architecture, core components, credit system, data flow |
 | [CLI Options](docs/cli-options.md) | Complete command and option reference |
 | [Metrics Reference](docs/metrics-reference.md) | All metric definitions, formulas, and requirements |

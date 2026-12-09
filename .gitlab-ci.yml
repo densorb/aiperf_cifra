@@ -16,6 +16,8 @@ workflow:
 stages: [check, build, deploy, benchmark]
 
 variables:
+  HARBOR_REGISTRY: registry.cifra48.ru
+  HARBOR_PROJECT: aiperf-cifra
   IMAGE_NAME: aiperf-cifra
 
 check:pilot:

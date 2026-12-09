@@ -838,12 +838,31 @@ upstream Dockerfile не включены. Check target запускает то�
 | `deploy:pilot` | Общий `ssh-deploy` | Ручная доставка на `10.200.241.69`, CLI smoke, promotion release |
 | `benchmark:mock` | `llm-autotests` | Ручной одноразовый контейнер и возврат результатов в GitLab artifacts |
 
-Нужны доступ проекта к закреплённому include `infra/ci-templates` и переменные
-`HARBOR_REGISTRY=registry.cifra48.ru`, `HARBOR_PROJECT`, `HARBOR_ROBOT_USER`,
-`HARBOR_ROBOT_TOKEN`. Harbor project/repository и robot должны быть заведены;
-scope/protected настройки должны позволять доступ в нужных build/deploy jobs.
-`IMAGE_NAME=aiperf-cifra` задан в YAML. Credential bundle используется только
+Нужен доступ проекта к закреплённому include `infra/ci-templates`.
+В YAML заданы `HARBOR_REGISTRY=registry.cifra48.ru`,
+`HARBOR_PROJECT=aiperf-cifra` и `IMAGE_NAME=aiperf-cifra`. Целевой repository —
+`registry.cifra48.ru/aiperf-cifra/aiperf-cifra`; после сборки используется digest.
+
+В Harbor требуется проверить наличие приватного проекта `aiperf-cifra` и создать
+его, если отсутствует. Внутри проекта нужен robot `ci` с разрешениями
+Pull Repository и Push Repository. Repository появляется при первой успешной
+публикации образа.
+
+Полное имя robot сохраняется в GitLab как `HARBOR_ROBOT_USER`, его token — как
+`HARBOR_ROBOT_TOKEN`. Для обеих переменных выключается expansion, token помечается
+Masked and hidden. Scope `All` нужен для build job без environment и deploy job
+с environment `benchmark-pilot`. Protected настраивается под ветку пилота, чтобы
+credentials были доступны job в `densorb/benchmark-pilot`.
+Значения credentials передаются через GitLab Variables.
+Credential bundle используется только
 для pull и удаляется общим SSH transport; постоянный login на VM не создаётся.
+
+Перед первым выпуском нужно подтвердить доступ нового проекта к runner с тегами
+`image-build`, `ssh-deploy` и `llm-autotests`, а также проверенную запись host key
+`10.200.241.69` в known_hosts общего deploy runner. Затем запускается web pipeline
+рабочей ветки: `check:pilot`, ручной `build:pilot`, ручной `deploy:pilot` и ручной
+`benchmark:mock`. Приёмочный результат — отчёт `valid + pass` в GitLab artifacts
+последней job с тем же release image digest.
 
 На VM используются `/opt/aiperf-cifra/releases`, `/opt/aiperf-cifra/results`,
 `current` и lock для взаимного исключения доставки и нового mock-runner.

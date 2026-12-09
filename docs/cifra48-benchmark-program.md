@@ -28,7 +28,8 @@ LLM стенд сейчас недоступен. Подготовлен пер�
 ## 1. Согласованные границы
 
 - Основной инструмент генерации нагрузки и клиентских измерений — AIPerf.
-- Начинаем с отдельной benchmark VM `crl-llm-bench-01`, runner `llm-autotests`.
+- Начинаем с отдельной benchmark VM `crl-llm-bench-01`; mock запускается общим
+  runner `ssh-deploy` через SSH на эту VM.
   Нагрузка не генерируется на H200 сервере, производительность которого измеряем.
 - Центральный Nginx исключаем из пути новых испытаний. Это целевая схема тестов;
   изменение существующей конфигурации стенда данным документом не выполняется.
@@ -89,7 +90,7 @@ Provider и LiteLLM размещаем отдельно от генератор�
 2. `ssh-deploy` доставляет на benchmark VM Compose/скрипты, release manifest и
    образ по digest. Проверяет Docker/Compose, права на каталоги, свободное место,
    доступ к registry и CLI smoke. Доставка не запускает нагрузку на LLM.
-3. Job с тегом `llm-autotests` запускает на этой VM одноразовый контейнер выбранного
+3. Job на общем `ssh-deploy` запускает через SSH на этой VM одноразовый контейнер выбранного
    digest с manifest конкретного опыта и writable каталогом результатов. После
    завершения экспортирует status и артефакты; постоянный API AIPerf не обязателен.
 4. Сначала `benchmark:mock` проверяет полный цикл без H200. Позже отдельный ручной
@@ -836,7 +837,7 @@ upstream Dockerfile не включены. Check target запускает то�
 | `check:pilot` | Общий `image-build` | BuildKit check target и артефакты mock-проверок; на push/MR/web |
 | `build:pilot` | Общий `image-build` | Ручная сборка runtime в Harbor в web pipeline, выдаёт `APP_IMAGE` по digest |
 | `deploy:pilot` | Общий `ssh-deploy` | Ручная доставка на `10.200.241.69`, CLI smoke, promotion release |
-| `benchmark:mock` | `llm-autotests` | Ручной одноразовый контейнер и возврат результатов в GitLab artifacts |
+| `benchmark:mock` | Общий `ssh-deploy` | SSH-запуск одноразового контейнера на benchmark VM и скачивание результатов в GitLab artifacts |
 
 Нужен доступ проекта к закреплённому include `infra/ci-templates`.
 В YAML заданы `HARBOR_REGISTRY=registry.cifra48.ru`,
@@ -858,7 +859,7 @@ Credential bundle используется только
 для pull и удаляется общим SSH transport; постоянный login на VM не создаётся.
 
 Перед первым выпуском нужно подтвердить доступ нового проекта к runner с тегами
-`image-build`, `ssh-deploy` и `llm-autotests`, а также проверенную запись host key
+`image-build` и `ssh-deploy`, а также проверенную запись host key
 `10.200.241.69` в known_hosts общего deploy runner. Затем запускается web pipeline
 рабочей ветки: `check:pilot`, ручной `build:pilot`, ручной `deploy:pilot` и ручной
 `benchmark:mock`. Приёмочный результат — отчёт `valid + pass` в GitLab artifacts
@@ -876,6 +877,7 @@ Compose pilot ограничен 2 CPU / 4 ГБ, не публикует HTTP-п
 
 На 8 декабря 2026 VM проверена только на чтение: 16 CPU, около 62 GiB RAM,
 диск около 193 GiB, Docker/Compose и runner активны; runner входит в группу Docker.
-Готовность shared deploy runner (его known_hosts), Harbor credentials и допуск
-`llm-autotests` к новому проекту требуется подтвердить перед первой доставкой.
+Готовность shared deploy runner (его known_hosts) и Harbor credentials
+требуется подтвердить перед первой доставкой. Mock-job использует общий SSH runner,
+её запуск не зависит от регистрации runner старого тестера в новом проекте.
 Доставка и запуск на VM в рамках этой подготовки не выполнялись.

@@ -25,6 +25,9 @@ warmup_requests = 2
 output_tokens = 16
 timeout = 10.0
 
+[runtime]
+wall_timeout = 180.0
+
 [slo]
 min_records = 8
 success_fraction = 1.0

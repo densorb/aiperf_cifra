@@ -1,6 +1,6 @@
 # Программа нагрузочных испытаний LLM сервиса Cifra48
 
-Дата: 8 декабря 2026 года. Статус: проект методики и план реализации.
+Обновлено: 9 декабря 2026 года. Статус: mock pilot принят, готовим реальные испытания.
 
 Цель — получить воспроизводимую оценку ёмкости, задержек, устойчивости и качества
 обслуживания нашего LLM решения. Программа должна показывать, какие задачи и поток
@@ -9,8 +9,10 @@
 восстанавливается. Результат пригоден для инженерных решений и демонстрации
 заказчикам с указанием условий измерения.
 
-LLM стенд сейчас недоступен. Подготовлен первый single-turn mock pilot и файлы CI
-для его сборки/доставки; полная программа и real-stand executor ещё не реализованы.
+LLM стенд сейчас недоступен. Сборка, Harbor, доставка и mock-прогон на benchmark VM
+подтверждены артефактами оператора. Добавлены single-turn executor реальных маршрутов
+и подготовка инженерных серий; проверяем их на собственном HTTP mock.
+Доступность реального Nginx, backend'ов и telemetry ещё не проверена.
 Числа длительности и размеров нагрузки
 ниже — начальные параметры для калибровки, а не измеренная ёмкость или обещанный SLA.
 
@@ -613,16 +615,22 @@ benchmark artifacts недостаточны для долговременных
 
 ### P1. Обвязка AIPerf и offline contract tests — можно без стенда
 
-- [ ] Подготовить изолированное окружение `uv` с закреплённым commit/lockfile.
-- [ ] Подготовить build/Harbor/SSH delivery и одноразовый контейнерный запуск
+- [x] Подготовить изолированное окружение `uv` с закреплённым commit/lockfile.
+- [x] Подготовить build/Harbor/SSH delivery и одноразовый контейнерный запуск
   на benchmark VM по схеме раздела 1.2; offline-проверки отделить от live delivery.
 - [ ] Добавить выбор R0/R1/R2 и workload, resolved config и сохранение provenance.
 - [ ] Создать малые deterministic datasets для W01–W04 и W07–W08.
 - [ ] На in-repo mock server проверить timing mode, request/turn/session counts,
   streaming, статусы ошибок, timeout/cancel/drain и полноту export.
-- [ ] Воспроизводить через mock известные задержки и ошибки, проверяя, что evaluator
+- [x] Воспроизводить через mock известные задержки и ошибки, проверяя, что evaluator
   различает `valid + fail` и `invalid`, не теряет failures и не выдаёт ложный pass.
-- [ ] Подготовить ручной GitLab job без автоматической нагрузки на push.
+- [x] Подготовить ручной GitLab mock job без автоматической нагрузки на push.
+
+На 9 декабря: добавлены реальный single-turn runner, четыре инженерных профиля,
+серии с повторами и отчётом. 18 focused tests проверили в том числе Bearer auth,
+изменяемый API path, выполнение серии через собственный HTTP endpoint, timeout
+и SIGTERM. Штатный mock дал `valid + pass`, 100% ошибок — `valid + fail`.
+Агентные сессии, полный drain contract и доставка реальных серий остаются открытыми.
 
 Готовность: offline smoke формирует проверяемый пакет и отчёт, испорченные/неполные
 данные явно отклоняются. Это проверка обвязки, не подтверждение реального capacity.
@@ -758,17 +766,18 @@ Env context limits и orchestration target дополнительно свере
 
 ## 16. Первый single-turn pilot
 
-Локальная контейнерная сборка проверена: 12 focused tests прошли, штатный mock
-получил `valid + pass`, mock со 100% ошибок — `valid + fail`. Python/shell/YAML
-проверки затронутых файлов пройдены. GitLab CI Lint, Harbor push и delivery на VM
-ещё не выполнялись; результаты не являются измерением реального LLM стенда.
+Первый pilot принят 9 декабря по архиву GitLab artifacts: pipeline 2797, job 11483,
+результат `valid + pass`, 8 profiling requests без ошибок и 2 отдельных warmup.
+Сборка, Harbor push, delivery и исполнение на benchmark VM подтверждены этим прогоном.
+Образ: `registry.cifra48.ru/aiperf-cifra/aiperf-cifra@sha256:1b74800b1f3450da9717b1e1897c19e1c2c80c29d18a4f04c34729b00a2eb431`.
+Это проверка обвязки на mock, а не измерение реального LLM стенда.
 
 Реализация находится в `cifra48/`, независимо от upstream CLI и plugins.
 Это первый небольшой исполняемый контракт `cifra48-pilot/v1`, а не реализация
-всей будущей схемы `cifra48-experiment/v1`. Запуск нагрузки пока доступен только
-на собственном loopback mock server. R0/R1/R2 допускаются в планировании при наличии
-локального tokenizer с chat template; runtime readiness и serving identity ещё
-не подтверждаются. Агентные workloads и telemetry появятся в следующих этапах.
+всей будущей схемы `cifra48-experiment/v1`. Помимо собственного loopback mock server
+добавлен явный запуск R0/R1/R2 при наличии локального tokenizer с chat template.
+Runtime readiness и serving identity реального стенда ещё не подтверждены.
+Агентные workloads и telemetry появятся в следующих этапах.
 
 ### 16.1 Что уже делает обвязка
 
@@ -780,8 +789,9 @@ Env context limits и orchestration target дополнительно свере
 - Выбирает новый каталог для каждого запуска, сохраняет hashes корпуса, experiment,
   конфигурации и dependency lockfile; записывает версию AIPerf и image reference,
   если запуск выполнен из подготовленного контейнера.
-- Запускает настоящий AIPerf CLI, собирает stdout в файл, ограничивает mock-прогон
-  180 секундами и завершает запущенные группы процессов при timeout.
+- Запускает настоящий AIPerf CLI, собирает stdout в файл, ограничивает исполнение
+  `runtime.wall_timeout` и завершает запущенные группы процессов при timeout/остановке.
+  В mock-smoke лимит равен 180 секундам; workers и record processors настраиваются.
 - Оценивает число profiling records, их уникальность, согласованность summary,
   долю успехов и p95 TTFT/E2E. Warmup не входит в оцениваемую популяцию.
 - Различает `valid + pass`, `valid + fail` и `invalid + not-evaluated`.
@@ -791,8 +801,8 @@ Env context limits и orchestration target дополнительно свере
   или config не принимается как прежний запуск.
 
 Порогов mock-smoke достаточно лишь для проверки обвязки. Восемь запросов не
-подтверждают p95 промышленного сервиса или его capacity. Встроенный runner имеет
-фиксированные один worker и один record processor; подбор ресурсов идёт позже.
+подтверждают p95 промышленного сервиса или его capacity. По умолчанию runner использует
+один worker и один record processor; подбор ресурсов на реальном стенде идёт позже.
 TOML не содержит секретов. Literal prompts с `${...}`/Jinja пока отклоняются,
 чтобы upstream config loader не подменил записанный корпус при интерполяции.
 
@@ -875,9 +885,101 @@ Compose pilot ограничен 2 CPU / 4 ГБ, не публикует HTTP-п
 знают о новом lock. До этой интеграции не запускать старый тестер одновременно
 с новым измерительным опытом. Реальные нагрузочные jobs в этой версии не добавлены.
 
-На 8 декабря 2026 VM проверена только на чтение: 16 CPU, около 62 GiB RAM,
-диск около 193 GiB, Docker/Compose и runner активны; runner входит в группу Docker.
-Готовность shared deploy runner (его known_hosts) и Harbor credentials
-требуется подтвердить перед первой доставкой. Mock-job использует общий SSH runner,
-её запуск не зависит от регистрации runner старого тестера в новом проекте.
-Доставка и запуск на VM в рамках этой подготовки не выполнялись.
+На 8 декабря VM проверена на чтение: 16 CPU, около 62 GiB RAM, диск около 193 GiB,
+Docker/Compose и runner активны. На 9 декабря shared SSH delivery, credentials,
+запуск контейнера и возврат результатов подтверждены job 11483. Mock-job использует
+общий SSH runner и не зависит от runner недоступного LLM стенда. Последующие изменения
+executor/серий пока подготовлены локально и этим старым image digest не покрываются.
+
+### 16.4 Реальные single-turn прогоны и инженерные серии
+
+`run` явно отправляет нагрузку; `plan` и `suite-plan` не обращаются к inference API.
+Образцы: `cifra48/experiments/r0-template.toml` и `engineering-suite.toml`.
+В R0 точка входа — `http://10.200.241.26:9000`, локальный Nginx из checkout стенда.
+Фактический маршрут подтверждаем после восстановления доступа.
+
+До запуска заполнить served model name, revision, локальный tokenizer, проверенные
+лимиты контекста и рабочие SLO. Образец содержит exploratory thresholds; это ещё
+не согласованные продуктовые критерии. Для R1 меняются `route.kind` на `provider-dev`
+и URL провайдера; для R2 — `litellm-router` и URL LiteLLM. Один и тот же корпус
+прикладных задач можно передавать через `prompts`, сохраняя его между моделями.
+
+```bash
+.venv/bin/python -m cifra48 plan --experiment /path/r0.toml --output artifacts/r0-plan-001
+# После восстановления доступа и проверки маршрута:
+.venv/bin/python -m cifra48 run --experiment /path/r0.toml --output artifacts/r0-run-001
+```
+
+Для Bearer auth указать `route.api_key_env` — имя переменной окружения. Runner
+передаёт её значение дочернему AIPerf; сохранённый config содержит ссылку
+`${CIFRA48_ENDPOINT_API_KEY}`. Ключ не передаётся аргументом CLI и не хранится в TOML.
+Ambient `AIPERF_*` overrides очищаются, чтобы не менять объявленный опыт.
+Поддерживается отдельный `route.path` для chat endpoint провайдера.
+
+Для инженерной серии подготовить отдельный base experiment с бюджетом, указанным
+в `engineering-suite.toml`: requests 5000, duration 300 s, grace 120 s, warmup 16,
+wall timeout 900 s. Порог `slo.min_records` и latency limits выбрать под задачу;
+на малой конкурентности длинная генерация может дать мало завершённых запросов.
+Максимальный inflight cap серии должен помещаться в request budget.
+
+```bash
+.venv/bin/python -m cifra48 suite-plan --experiment /path/r0-series.toml --suite cifra48/experiments/engineering-suite.toml --output artifacts/series-001
+# После readiness; plans остаются по тем же абсолютным путям:
+.venv/bin/python -m cifra48 suite-run --output artifacts/series-001
+.venv/bin/python -m cifra48 suite-report --output artifacts/series-001
+```
+
+Начальный набор: 512/256 (короткий чат), 16384/256 (длинный вход), 512/4096
+(длинная генерация), смесь 50% коротких, 25% длинных входов и 25% длинных генераций.
+Это body token targets / output caps; chat template считается дополнительно,
+реальный бюджет каждого запроса проверяется до создания планов. Для изменения
+масштаба достаточно редактировать профиль. Текст создаёт штатный seeded
+PromptGenerator AIPerf; фактические prompts и hashes сохраняются до первого запроса.
+Это инженерный synthetic corpus, не проверка качества решения прикладной задачи.
+Корпус переиспользуется: prefix cache пока не контролируется; результаты нельзя
+называть cold-cache baseline.
+
+Конкурентность 1/2/4/8 проверяется отдельно от Poisson RPS 1/2/4 с cap 64.
+Cap ограничивает inflight и в RPS режиме: достижение заданного RPS проверяется
+по измерениям. Три повтора идут последовательно, с паузой 30 s; порядок точек
+перемешан воспроизводимо внутри каждого блока повторов. Seed расписания меняется,
+материализованный корпус общий. Не запускать весь набор до короткого readiness:
+в образце 84 отдельных опыта.
+
+`output_policy = "natural"` допускает ранний EOS. `ignore-eos` отправляет
+engine-specific `ignore_eos=true`; поддержку нужно подтвердить для каждого
+движка/провайдера. Это не гарантия точного количества токенов. Отчёт сохраняет
+фактические длины входа/выхода и coverage, TTFT/E2E p95/p99, RPS и output tokens/s.
+Пропавшие значения остаются null, warmup исключён. Малые выборки помечены
+как exploratory. В JSON серии — результаты каждого опыта и min/median/max
+метрик по повторам; медиана p95 не выдаётся за p95 объединённой популяции.
+
+Необязательный `[resources]` фиксирует engine/version, commit конфигурации,
+GPU model/count/pool, replicas и TP. Это декларация оператора, не discovery;
+проверка фактических ресурсов и нормализация сравнений остаются в P2–P3.
+При SLO fail серия продолжает собирать точки; при invalid/timeout/остановке
+останавливается и сохраняет частичный отчёт. Уже начатые каталоги не переиспользуются.
+Старые pilot artifacts продолжают проверяться по исходным сохранённым полям.
+
+В CI пока остаётся только ручной `benchmark:mock`. Реальный runner проверяется
+локальным HTTP fixture; remote запуск серий и доставка tokenizer/секретов ещё
+не подключены. Compose limits 2 CPU / 4 GiB относятся к smoke. При подключении
+real job нужны отдельные limits, read-only tokenizer mount, доставка выбранного
+secret и общий host lock со старым тестером.
+
+### 16.5 Обновления официального AIPerf
+
+GitLab `origin` — рабочий проект, `github` — зеркало пользовательского форка.
+Официальный источник — отдельный `upstream`:
+`https://github.com/ai-dynamo/aiperf.git`. Получение новых commits через fetch
+не обновляет рабочую ветку, запущенный образ или исторические результаты.
+Remote добавлен локально 9 декабря, `upstream/main` получен: `87293a55`.
+По отношению к базе форка доступны четыре новых коммита; merge ещё не выполнялся.
+
+Обновления переносим отдельной веткой с проверкой изменений config/export/metrics,
+focused contracts и mock success/failure, затем выпускаем новый image digest.
+В одной сравнительной серии фиксируются AIPerf commit/image, dependency lock,
+корпус, модель и настройки стенда. После изменения формул метрик или формата
+экспорта отдельно проверяем сопоставимость baseline. Автоматического merge/pull
+upstream при запуске benchmark нет. Основной код AIPerf остаётся полным;
+наши CLI, методика и orchestration находятся отдельно в `cifra48/` и `deploy/`.

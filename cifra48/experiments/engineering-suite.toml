@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Token-shaped engineering load; input targets exclude the chat template.
+# Use a copy of r0-template.toml with requests >= 5000, duration = 300.0,
+# grace = 120.0, warmup_requests = 16, runtime.wall_timeout = 900.0.
+# Choose slo.min_records and latency thresholds for each intended workload.
+schema_version = "cifra48-suite/v1"
+entries = 32
+repetitions = 3
+cooldown = 30.0
+concurrency = [1, 2, 4, 8]
+rates = [1.0, 2.0, 4.0]
+rate_mode = "poisson"
+rate_concurrency = 64
+
+[[profiles]]
+name = "short-chat"
+input_tokens = [512]
+output_tokens = [256]
+
+[[profiles]]
+name = "long-prefill"
+input_tokens = [16384]
+output_tokens = [256]
+
+[[profiles]]
+name = "long-decode"
+input_tokens = [512]
+output_tokens = [4096]
+
+[[profiles]]
+name = "mixed"
+input_tokens = [512, 512, 16384, 512]
+output_tokens = [256, 256, 256, 4096]

@@ -48,8 +48,8 @@ def summary(success: int, failed: int) -> dict:
 async def test_context_reserves_output_and_guard(experiment: PilotExperiment) -> None:
     """An input that fits alone must still fail when its output will overflow."""
     with pytest.raises(ValueError, match="Context overflow"):
-        check_context(experiment, [4090])
-    assert check_context(experiment, [10])["effective_context_tokens"] == 4096
+        check_context(experiment, [4090, 10])
+    assert check_context(experiment, [10, 20])["effective_context_tokens"] == 4096
 
 
 @pytest.mark.parametrize("mode", ["constant", "poisson"])

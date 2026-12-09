@@ -10,7 +10,8 @@ from typing import Any
 import aiofiles
 import orjson
 
-from cifra48.files import content_hash, read_text, write_json
+from cifra48.files import read_text, write_json
+from cifra48.planning import read_plan
 from cifra48.schema import PilotExperiment
 
 
@@ -37,6 +38,49 @@ def percentile(values: list[float], quantile: float) -> float | None:
     index = (len(ordered) - 1) * quantile
     lower, upper = math.floor(index), math.ceil(index)
     return ordered[lower] + (ordered[upper] - ordered[lower]) * (index - lower)
+
+
+def aggregate_value(summary: dict[str, Any], name: str, unit: str) -> float | None:
+    """Preserve upstream aggregate semantics; unavailable measurements stay null."""
+    metric = summary.get(name, {})
+    value = metric.get("avg") if isinstance(metric, dict) else None
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+        or metric.get("unit") != unit
+    ):
+        raise ValueError(f"Invalid aggregate metric: {name}")
+    return float(value)
+
+
+def sequence_lengths(records: list[dict[str, Any]], name: str) -> dict[str, Any]:
+    """Expose achieved token shapes, keeping missing coverage visible."""
+    values = []
+    for record in records:
+        metric = record.get("metrics", {}).get(name)
+        if metric is None:
+            continue
+        value = metric.get("value")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+            or metric.get("unit") != "tokens"
+        ):
+            raise ValueError(f"Invalid sequence length metric: {name}")
+        values.append(float(value))
+    return {
+        "observed_requests": len(values),
+        "min": min(values) if values else None,
+        "p50": percentile(values, 0.5),
+        "p95": percentile(values, 0.95),
+        "max": max(values) if values else None,
+    }
 
 
 def profiling_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -149,7 +193,29 @@ def evaluate_records(
         "failed_or_cancelled_requests": failed,
         "success_fraction": fraction,
         "ttft_p95_ms": ttft_p95,
+        "ttft_p99_ms": percentile(ttfts, 0.99),
         "request_latency_p95_ms": latency_p95,
+        "request_latency_p99_ms": percentile(latencies, 0.99),
+        "request_throughput_rps": aggregate_value(
+            summary, "request_throughput", "requests/sec"
+        ),
+        "output_token_throughput_tps": aggregate_value(
+            summary, "output_token_throughput", "tokens/sec"
+        ),
+        "benchmark_duration_seconds": aggregate_value(
+            summary, "benchmark_duration", "sec"
+        ),
+        "output_policy": experiment.load.output_policy,
+        "actual_input_tokens": sequence_lengths(successes, "input_sequence_length"),
+        "actual_output_tokens": sequence_lengths(successes, "output_sequence_length"),
+        "declared_resources": experiment.resources.model_dump()
+        if experiment.resources
+        else None,
+        "warnings": [
+            "Fewer than 1000 successful requests; tail percentiles are exploratory"
+        ]
+        if len(successes) < 1000
+        else [],
         "scope": "single-turn pilot; no capacity or model-quality claim",
     }
 
@@ -160,15 +226,8 @@ async def evaluate_directory(output: Path) -> dict[str, Any]:
         orjson.loads(await read_text(output / "experiment.json"))
     )
     try:
-        manifest = orjson.loads(await read_text(output / "manifest.json"))
-        config = orjson.loads(await read_text(output / "aiperf-config.json"))
+        await read_plan(output)
         execution = orjson.loads(await read_text(output / "execution.json"))
-        if manifest["experiment_hash"] != content_hash(
-            experiment.model_dump(mode="json")
-        ) or manifest["aiperf_config_hash"] != content_hash(config):
-            raise ValueError(
-                "Experiment or AIPerf configuration changed after planning"
-            )
         if execution.get("aiperf_returncode") not in {0, 1} or execution.get("reason"):
             raise ValueError("AIPerf execution did not finish normally")
         text = await read_text(output / "aiperf/profile_export.jsonl")

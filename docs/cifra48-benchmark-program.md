@@ -13,7 +13,7 @@
 оператора. На LLM стенде доступен профиль `sglang/qwen3.8-flash-next/base`, `4x2`:
 четыре backend'а healthy, readiness gate открыт. Локальный HTTPS-вход проверен
 с benchmark VM с проверкой TLS и сохранением hostname/SNI. Реальный inference
-через AIPerf подтверждён первым CI smoke (§16.6); telemetry ещё не подключена.
+через AIPerf подтверждён первым CI smoke (§16.6); интеграция telemetry подготовлена (§16.7), live-приёмка ожидает оператора.
 Числа длительности и размеров нагрузки
 ниже — начальные параметры для калибровки, а не измеренная ёмкость или обещанный SLA.
 
@@ -454,11 +454,12 @@ log длинного запроса появляется при завершен
 exporter для метрик движка обычно не требуется. Доступ и аутентификацию collectors
 проверяем отдельно от успешной авторизации inference.
 
-AIPerf автоматически добавляет `/metrics` от inference URL; явные URLs в этом
-форке добавляются к нему. Для R0/R1 нельзя принимать балансируемую proxy-серию
-за сумму backend'ов. При реализации выбираем способ исключения этой серии
-из расчёта и проверяем отсутствие двойного счёта. Метрики provider/router
-сохраняются отдельно от одноимённых метрик движка.
+По умолчанию AIPerf добавляет `/metrics` от inference URL к явным URLs.
+Для R0/R1 обвязка устанавливает `server_metrics.include_inference_endpoints=false`
+и `discovery.mode=disabled`: collector читает только четыре явных backend URL,
+без балансируемой proxy-серии. GPU collector использует remote DCGM с
+`include_default_endpoints=false`, без проб локального exporter benchmark VM.
+Метрики provider/router сохраняются отдельно от одноимённых метрик движка.
 
 Для H200 планируем DCGM Exporter и remote collection. `pynvml` на benchmark VM
 не измеряет удалённый сервер. Prometheus как постоянное хранилище необязателен
@@ -1091,3 +1092,115 @@ evaluation, host execution и snapshots состояния остаются в a
 `stand_proxy_start` для уже активного TLS не использовать. Первый smoke использует
 уже готовый профиль; сквозное переключение модели и запуск серии из одного pipeline
 будут отдельным этапом после приёмки этого прогона.
+
+
+### 16.7 Подготовленная интеграция телеметрии: эксплуатация и приёмка
+
+Состояние на 10 декабря: подготовлены исходники в отдельных ветках обоих
+репозиториев; exporter не установлен и новая приёмка через CI не запускалась.
+Read-only аудит подтвердил `available`, base/4x2, прежний fingerprint,
+четыре healthy реплики и 8 H200 (driver `595.91.07`, toolkit `1.19.1`).
+С benchmark VM все `http://10.200.241.26:8001–8004/metrics` отвечают 200.
+На стенде нет `dcgmi`/`nv-hostengine`; порт 8900 свободен. Текущий runtime AIPerf
+остаётся `sha256:4ae82e4adb97597f057e6cf7dd60545b6e2b79efdec9e6e01b143eb7bb386c03`.
+MR !2 уже merged: `origin/main` содержит merge `143a009e55768d8e1f38788db964696479f537d1`
+с явной ссылкой `testers/aiperf_cifra!2` и исправлением `return_dict=False`.
+GitLab API текущей локальной учётной записи отдаёт 404; merge подтверждён
+полученной по SSH историей main. Старый runtime этим не обновлён.
+
+Оператор выполняет:
+
+1. Влить ветку стенда. В `developers/crl-llm-02` открыть web pipeline на protected
+   main с `mode=telemetry`. Выполнить `telemetry_import` → `telemetry_deploy` →
+   `telemetry_check`. Требования к Harbor project/robot и firewall описаны в
+   `docs/TESTER-HANDOFF.md` стенда, раздел «AIPerf: отдельный DCGM exporter».
+   Эти jobs управляют только отдельным Compose project `llm-test-telemetry`.
+   Модели, ingress, DNS и мосты не меняются. Не запускать exporter maintenance
+   одновременно с benchmark: node lock/lease запрещает такой запуск.
+2. Влить эту ветку AIPerf, создать web pipeline на protected main. Выполнить
+   `check:pilot`, `build:pilot`, `deploy:pilot`, затем штатный `benchmark:mock`.
+   Сохранить полный Harbor digest из `image.env` успешного build.
+3. Задать `AIPERF_RUN_IMAGE` в GitLab CI/CD variables: новый полный
+   `registry.cifra48.ru/aiperf-cifra/aiperf-cifra@sha256:...`, Protected,
+   expansion OFF, scope `benchmark-real`. Это несекретная ссылка; старый digest
+   больше не зашит в YAML. Нельзя указать source commit вместо image digest.
+   Host helper проверяет, что digest совпадает с deployed release и есть локально.
+   `AIPERF_ENDPOINT_API_KEY` остаётся Secret CI/CD variable, Masked/Hidden,
+   Protected, expansion OFF, scope `benchmark-real`. Новые секреты для metrics
+   не нужны: endpoints сейчас доступны без авторизации.
+4. Создать **новый** web pipeline на main после обновления variables; вручную
+   выполнить `benchmark:real-smoke`. Он выполняет прежние 2 warmup + 16 profiling,
+   concurrency 1, output cap 256, с telemetry. Проверка всех пяти metrics paths
+   выполняется до первого inference request; отказ exporter/пустой ответ/неполные
+   GPU UUID дают failed preflight и не запускают нагрузку. Полноценный стресс,
+   длинные контексты и capacity-series этим запуском не разрешаются.
+5. Скачать artifacts и проверить `ci-validation.json=valid`, measurement
+   `run/evaluation.json=valid + pass` и `run/telemetry-coverage.json=complete`.
+   Сравнить до/после serving metadata, container IDs/StartedAt/GPU assignment
+   и UUID inventory; подтвердить lease release и `available`.
+   Ошибка telemetry проваливает job, но сохраняет отдельный measurement verdict.
+
+Что сохраняется в `artifacts/real/`:
+
+| Файл | Смысл |
+|---|---|
+| `stand-before.json`, `stand-after.json` | CI run_id, lease, fingerprint, model revision, фактические container IDs, ports, GPU IDs → UUID, driver и VRAM total |
+| `run/experiment.json`, `aiperf-config.json`, `manifest.json` | Контракт, hash и включённые collectors; inference URL остаётся локальным TLS/LB через container-only hostname pin |
+| `run/telemetry-preflight.json` | HTTP status/error и каталог метрик каждого из пяти paths перед нагрузкой |
+| `run/aiperf/gpu_telemetry_export.jsonl` | Штатные GPU records по UUID с timestamp_ns, source URL и нормализованными значениями; недоступные поля остаются None/отсутствуют |
+| `run/aiperf/server_metrics_export.{json,jsonl,csv}` | Штатные server exports: endpoint labels, семейства метрик и warmup/profiling windows |
+| `run/aiperf/metrics_raw/*.jsonl` | Native HTTP scrapes: endpoint, start/finish timestamps, status, raw Prometheus text; сохраняются и одинаковые ответы, и ошибки. Probe events отмечены отдельно |
+| `run/telemetry-series.jsonl` | Данные для графиков: run_id/fingerprint, endpoint, replica, GPU UUID, исходные labels, metric/value/quality, timestamps и список phases |
+| `run/telemetry-coverage.json` | Полнота по endpoint/phase/GPU/полю, ошибки и максимальные интервалы без scrape; отсутствующее не превращается в ноль |
+
+`raw_export=true` сохраняет ответы из штатных collectors, без второго HTTP
+sampler. Raw экспорт выключен по умолчанию в upstream config; пилот включает
+его явно. Native parsed exports могут удалять одинаковые ответы, поэтому
+heartbeat coverage считается по raw HTTP events. `telemetry-series.jsonl`
+строится после нагрузки из raw и native phase windows; несколько phases в
+одной строке означают пересечение экспортированных окон, пустой список —
+setup/drain вне этих окон. Это привязка к временным окнам, не request tracing.
+
+Timestamps — wall clock benchmark VM: scrape_started_ns и момент завершения
+HTTP scrape. Это не время измерения внутри DCGM; exporter cache обновляется
+с интервалом 1000 ms, HTTP collectors используют штатные интервалы AIPerf.
+Сохранён исходный Prometheus timestamp, если exporter его передаёт. Coverage
+проверяет HTTP-полноту, не доказывает свежесть физического датчика при одинаковом
+значении; server/GPU clock offset не вычисляется. Не суммировать одинаковые
+метрики поверх endpoint/GPU labels. Counter rates считать по delta/time,
+обрабатывая reset; gauge агрегировать с весами времени, без заполнения дыр.
+
+Порог gap пилота — 3 секунды, проверяются warmup и profiling с обоими краями.
+Отсутствие phase windows, целого endpoint/GPU или запрошенного поля,
+HTTP/parse failures и превышение gap дают `partial` и ненулевой exit.
+DCGM blank/error sentinel и NaN/Inf в нормализованных рядах дают `value=null`,
+`quality=unavailable`; raw text сохраняет исходный ответ. Поля counters.csv
+проверяются отдельно у каждого UUID; частично пропавшие поля видны в
+`incomplete_fields`. Это критерий приёмки smoke, не универсальный SLO telemetry.
+
+Доступные SGLang семьи при read-only аудите: `num_running_reqs`, `num_queue_reqs`,
+`token_usage`, `cache_hit_rate`, KV available/used/evictable tokens, retracted/
+paused requests, token counters, queue/TTFT/E2E histograms. На каждой реплике
+обязательны первые четыре; полный каталог остальных отражён в preflight и raw.
+GPU CSV запрашивает utilization, memory bandwidth, VRAM used/free, power,
+temperature, energy, last XID. Реальная поддержка этих GPU полей ещё должна
+быть подтверждена `telemetry_check`, без automatic capability escalation.
+SM profiling, preemption/speculative effectiveness не объявляются доступными
+без проверки конкретных полей/варианта serving.
+
+Artifacts имеют штатный CI retention 7 дней; `/opt/aiperf-cifra/results/<run_id>`
+остаётся на benchmark VM по существующему runbook. Перед сериями оценить размер
+raw и свободный диск; не включать длительные серии до smoke. Перед экспортом
+host helper проверяет все файлы на значение endpoint API key и запрещает
+symlinks. Не сохранять SSH bundles, registry auth, runtime env или полный
+`docker inspect`. Все secret values — только CI/CD variables.
+
+Raw Prometheus text и нормализованные ряды пригодны для будущего адаптера
+EvalScope; сам EvalScope и постоянный Prometheus/Grafana не внедряются.
+
+Локальная сквозная проверка новой обвязки пройдена: настоящий AIPerf с owned
+mock inference, четырьмя локальными fake SGLang metrics endpoints и fake DCGM
+на 8 UUID. Получены native GPU/server exports, оба phase windows, raw и
+нормализованные ряды; `telemetry-coverage=complete`, exit 0, максимальный
+HTTP gap около 0.335 s. Это проверяет интеграцию форматов и collectors,
+не совместимость реального H200 exporter и не live-сетевой маршрут.

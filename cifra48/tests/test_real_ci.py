@@ -24,7 +24,7 @@ host=next(arg for arg in sys.argv if arg.startswith('master@'))
 assert host in ('master@10.200.241.26','master@10.200.241.69')
 args=shlex.split(sys.argv[-1]); assert args[:2]==['sudo','-n']
 mode=os.environ['FAKE_MODE']
-metadata={'profile':'fixed-profile','topology':'4x2','fingerprint':'fixed-fingerprint','model_revision':'fixed-revision','context':262144,'replicas':[{'id':'fixed-container'}],'active':{'fingerprint':'fixed-fingerprint'},'lease_id':'fixed-lease'}
+metadata={'profile':'fixed-profile','topology':'4x2','fingerprint':'fixed-fingerprint','model_revision':'fixed-revision','context':262144,'replicas':[{'id':'fixed-container'}],'active':{'fingerprint':'fixed-fingerprint'},'lease_id':'fixed-lease','run_id':'real-123-456'}
 def event(name):
  with open(os.environ['FAKE_LOG'],'a') as output:output.write(name+'\\n')
 if args[2]=='install': event('install'); raise SystemExit(0)
@@ -47,6 +47,8 @@ elif operation=='export':
  data=json.dumps({'run_status':'valid','product_status':'fail' if mode=='run-fail' else 'pass'}).encode()
  with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as archive:
   info=tarfile.TarInfo('run/evaluation.json');info.size=len(data);archive.addfile(info,io.BytesIO(data))
+  telemetry=json.dumps({'status':'complete','run_id':'real-123-456','serving_fingerprint':'fixed-fingerprint'}).encode()
+  info=tarfile.TarInfo('run/telemetry-coverage.json');info.size=len(telemetry);archive.addfile(info,io.BytesIO(telemetry))
 else: raise AssertionError('Unexpected operation')
 """
 

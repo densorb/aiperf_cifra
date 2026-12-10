@@ -154,6 +154,23 @@ def compile_config(experiment: PilotExperiment, artifacts: Path) -> dict[str, An
         },
     }
     endpoint = config["benchmark"]["endpoint"]
+    if experiment.telemetry is not None:
+        telemetry = experiment.telemetry
+        config["benchmark"]["gpu_telemetry"] = {
+            "enabled": True,
+            "collector": "dcgm",
+            "urls": [telemetry.dcgm_url],
+            "include_default_endpoints": False,
+            "raw_export": True,
+        }
+        config["benchmark"]["server_metrics"] = {
+            "enabled": True,
+            "urls": telemetry.server_urls,
+            "include_inference_endpoints": False,
+            "raw_export": True,
+            "discovery": {"mode": "disabled"},
+            "formats": ["json", "jsonl", "csv"],
+        }
     if experiment.route.api_key_env is not None:
         endpoint["api_key"] = "${CIFRA48_ENDPOINT_API_KEY}"
     if load.output_policy == "ignore-eos":

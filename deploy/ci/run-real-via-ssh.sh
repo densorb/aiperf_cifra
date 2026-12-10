@@ -54,11 +54,14 @@ root=Path(sys.argv[1]); issues=[]
 try:
     before=json.loads((root/'stand-before.json').read_text())
     after=json.loads((root/'stand-after.json').read_text())
-    for key in ('profile','topology','fingerprint','model_revision','context','replicas','active'):
+    for key in ('profile','topology','fingerprint','model_revision','context','replicas','active','gpu_inventory','exporter'):
         if before.get(key)!=after.get(key): issues.append('Serving metadata changed or is missing: '+key)
     if not after.get('lease_released'): issues.append('Stand lease release not confirmed')
     evaluation=json.loads((root/'run/evaluation.json').read_text())
     if evaluation.get('run_status')!='valid': issues.append('AIPerf evidence is invalid')
+    telemetry=json.loads((root/'run/telemetry-coverage.json').read_text())
+    if telemetry.get('status')!='complete': issues.append('Telemetry coverage is incomplete')
+    if telemetry.get('run_id')!=before.get('run_id') or telemetry.get('serving_fingerprint')!=before.get('fingerprint'): issues.append('Telemetry run/serving identity mismatch')
 except (OSError,ValueError): issues.append('Required evidence is missing or unreadable')
 (root/'ci-validation.json').write_text(json.dumps({'run_status':'invalid' if issues else 'valid','issues':issues},indent=2)+'\n')
 raise SystemExit(bool(issues))

@@ -1270,3 +1270,24 @@ def _queue_fanout_event(self, event_type: str, payload: dict[str, Any]) -> None:
   state, which is more useful for live dashboards.
 - The counter `_fanout_dropped_events` is reported at shutdown so operators can
   tune `AIPERF_OTEL_MAX_BUFFERED_RECORDS` if drops are frequent.
+
+
+## Raw Metrics Evidence Pattern
+
+HTTP GPU/server collectors share `BaseMetricsCollectorMixin`. When their config
+sets `raw_export=true`, the manager calls
+`collector.enable_raw_export(run.cfg.artifacts.dir / "metrics_raw")` before
+reachability probing. This records responses from the existing HTTP fetch;
+do not start a parallel sampler to produce the same evidence. Capture HTTP
+completion timing before awaiting artifact writes, so disk latency does not
+become endpoint latency. Preserve unchanged HTTP responses in raw evidence;
+parsed-record deduplication is independent of collection coverage.
+
+`RawMetricsWriter` serializes per-endpoint appends. Probe/scrape events carry
+start/finish wall-clock timestamps and status; failed requests carry an error
+class without credential-bearing exception text. URLs are redacted, while raw
+bodies retain original labels and must be safe for the intended artifact
+readers. DCGM blank/error sentinels are unavailable typed values; raw text
+preserves them for diagnosis. Explicit per-backend collection behind a load
+balancer uses `server_metrics.include_inference_endpoints=false` together with
+`discovery.mode=disabled` to prevent sampling the load-balanced endpoint too.

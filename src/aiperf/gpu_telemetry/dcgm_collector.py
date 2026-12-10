@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import math
 import time
 
 from prometheus_client.parser import text_string_to_metric_families
@@ -26,6 +27,15 @@ SCALING_FACTORS = {
     "nvidia_sm_utilization": 100,  # ratio (0-1) -> percentage (0-100)
     "nvidia_power_violation": 1e-3,  # ns -> µs
 }
+
+
+def is_dcgm_value_available(value: float) -> bool:
+    """Reject DCGM blank/error sentinel ranges as well as NaN and infinity."""
+    return (
+        math.isfinite(value)
+        and value < float(0x7FFFFFFFFFFFFFF0)
+        and not 140737488355328 <= value <= 140737488355343
+    )
 
 
 class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
@@ -133,9 +143,7 @@ class DCGMTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                     value = sample.value
 
                     # Skip non-finite values early (value != value checks for NaN)
-                    if isinstance(value, float) and (
-                        value != value or value in (float("inf"), float("-inf"))
-                    ):
+                    if not is_dcgm_value_available(value):
                         continue
 
                     gpu_index = labels.get("gpu")

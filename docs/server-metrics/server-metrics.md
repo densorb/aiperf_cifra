@@ -782,3 +782,21 @@ with open('server_metrics_export.json') as f:
 latency = data['metrics']['vllm:e2e_request_latency_seconds']['series'][0]['stats']
 assert latency['p99_estimate'] < 5.0, f"P99 latency too high: {latency['p99_estimate']}"
 ```
+
+
+### Explicit endpoints behind a load balancer
+
+In config v2, set `benchmark.server_metrics.include_inference_endpoints: false`
+to scrape only `urls` and any Kubernetes discovery results. Also set
+`discovery.mode: disabled` for a strictly explicit endpoint list. The default
+remains additive for compatibility. Inference requests continue to use
+`benchmark.endpoint`; a load-balanced `/metrics` response is not the sum of
+individual backends.
+
+Set `benchmark.server_metrics.raw_export: true` to retain every HTTP scrape in
+`<artifacts.dir>/metrics_raw/<endpoint-hash>.jsonl`, including unchanged responses,
+failed attempts and reachability probes. Each event has a redacted endpoint URL,
+`kind`, `started_ns`, `finished_ns`, HTTP `status`, and either response `text` or
+an error class. Bodies retain original labels and can contain sensitive data;
+enable this only for endpoints whose exposed labels are safe to export. These
+files supplement the parsed JSON/JSONL/CSV formats and are not deduplicated.

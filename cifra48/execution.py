@@ -22,6 +22,7 @@ from cifra48.evaluation import evaluate_directory
 from cifra48.files import read_text, write_json
 from cifra48.planning import load_experiment, prepare_plan, read_plan
 from cifra48.schema import PilotExperiment
+from cifra48.telemetry import collect_evidence, preflight
 
 
 async def stop_process(process: asyncio.subprocess.Process) -> None:
@@ -128,6 +129,7 @@ async def execute_plan(
     started = datetime.now(UTC).isoformat()
     cancelled = False
     try:
+        await preflight(output, experiment)
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
@@ -191,10 +193,16 @@ async def execute_plan(
                 "wall_timeout": experiment.runtime.wall_timeout,
             },
         )
+    telemetry = await collect_evidence(output, experiment)
     verdict = await evaluate_directory(output)
     if cancelled:
         raise asyncio.CancelledError
-    return 0 if verdict["product_status"] == "pass" else 1
+    return (
+        0
+        if verdict["product_status"] == "pass"
+        and telemetry["status"] in {"disabled", "complete"}
+        else 1
+    )
 
 
 async def run_endpoint(source: Path, output: Path) -> int:

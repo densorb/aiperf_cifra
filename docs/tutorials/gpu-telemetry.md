@@ -839,3 +839,16 @@ localhost:9401,0,NVIDIA H100 80GB HBM3,GPU-afc3c15a-48a5-d669-0634-191c629f95fa,
     }
   }
 ```
+
+
+### Remote-only DCGM evidence
+
+For remote DCGM, set `benchmark.gpu_telemetry.urls` to the exporter `/metrics`
+URLs and `include_default_endpoints: false` to skip the default local probes.
+The default is `true` for compatibility. `raw_export: true` saves each HTTP
+scrape under `<artifacts.dir>/metrics_raw`, including unchanged replies and
+failures; it uses the native collector's requests. Raw bodies preserve original
+labels, so only enable this for safe metrics endpoints. Typed GPU records
+continue to use the standard `gpu_telemetry_export.jsonl` format. DCGM finite
+blank/error sentinels are unavailable observations, just like NaN/Inf; they
+are omitted from typed metrics rather than treated as measured values.

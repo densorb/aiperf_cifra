@@ -192,6 +192,7 @@ class TestCallbackFunctions:
         manager._dcgm_endpoints = []
         manager._user_provided_endpoints = []
         manager._user_explicitly_configured_telemetry = False
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         manager._records_push_lock = asyncio.Lock()
@@ -402,6 +403,7 @@ class TestStatusMessaging:
         manager._dcgm_endpoints = []
         manager._user_provided_endpoints = []
         manager._user_explicitly_configured_telemetry = False
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         manager.tasks = set()
@@ -527,6 +529,7 @@ class TestCollectorManagement:
         manager._dcgm_endpoints = []
         manager._user_provided_endpoints = []
         manager._user_explicitly_configured_telemetry = False
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         return manager
@@ -730,6 +733,7 @@ class TestProfileConfigure:
         manager._dcgm_endpoints = list(Environment.GPU.DEFAULT_DCGM_ENDPOINTS)
         manager._user_provided_endpoints = []
         manager._user_explicitly_configured_telemetry = False
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         manager._collector_type = GPUTelemetryCollectorType.DCGM
@@ -814,6 +818,7 @@ class TestProfileStart:
         manager._dcgm_endpoints = list(Environment.GPU.DEFAULT_DCGM_ENDPOINTS)
         manager._user_provided_endpoints = []
         manager._user_explicitly_configured_telemetry = False
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         manager.records_push_client = AsyncMock()
@@ -881,6 +886,7 @@ class TestSmartDefaultVisibility:
         )
         manager._user_provided_endpoints = user_endpoints
         manager._user_explicitly_configured_telemetry = user_requested
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         manager._collector_type = GPUTelemetryCollectorType.DCGM
@@ -1142,6 +1148,7 @@ class TestPynvmlCollectorIntegration:
         manager._dcgm_endpoints = list(Environment.GPU.DEFAULT_DCGM_ENDPOINTS)
         manager._user_provided_endpoints = []
         manager._user_explicitly_configured_telemetry = False
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         manager._collector_type = GPUTelemetryCollectorType.PYNVML
@@ -1288,6 +1295,7 @@ class TestGenericLocalCollectorIntegration:
         manager._dcgm_endpoints = list(Environment.GPU.DEFAULT_DCGM_ENDPOINTS)
         manager._user_provided_endpoints = []
         manager._user_explicitly_configured_telemetry = False
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         manager._collector_type = collector_type
@@ -1411,6 +1419,7 @@ class TestAmdsmiCollectorIntegration:
         manager._dcgm_endpoints = list(Environment.GPU.DEFAULT_DCGM_ENDPOINTS)
         manager._user_provided_endpoints = []
         manager._user_explicitly_configured_telemetry = False
+        manager._raw_export_dir = None
         manager._telemetry_disabled = False
         manager._collection_interval = 0.333
         manager._collector_type = GPUTelemetryCollectorType.AMDSMI

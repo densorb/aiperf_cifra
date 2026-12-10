@@ -15,7 +15,13 @@ from transformers import PreTrainedTokenizerFast
 
 from cifra48.execution import execute_plan, run_endpoint
 from cifra48.files import read_text, write_json
-from cifra48.planning import load_experiment, prepare_plan
+from cifra48.planning import (
+    check_context,
+    count_prompt_tokens,
+    load_experiment,
+    prepare_plan,
+)
+from cifra48.schema import PilotExperiment
 from cifra48.suites import plan_suite, run_suite
 
 
@@ -30,6 +36,40 @@ def save_tokenizer(path: Path) -> None:
         "{% for message in messages %}{{ message['content'] }} {% endfor %}"
     )
     tokenizer.save_pretrained(path)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected_tokens", "overflows"),
+    [
+        pytest.param("one two", 2, False, id="within-context"),
+        pytest.param("one two one two one two one", 7, True, id="context-overflow"),
+    ],
+)
+async def test_local_chat_token_count_enforces_context_budget(
+    tmp_path: Path, prompt: str, expected_tokens: int, overflows: bool
+) -> None:
+    """Count token IDs rather than fields in a Transformers BatchEncoding."""
+    tokenizer_path = tmp_path / "tokenizer"
+    await asyncio.to_thread(save_tokenizer, tokenizer_path)
+    base = await load_experiment(Path("cifra48/experiments/mock-smoke.toml"))
+    data = base.model_dump()
+    data["prompts"] = [prompt]
+    data["model"].update(
+        tokenizer=str(tokenizer_path),
+        model_context=12,
+        engine_context=12,
+        route_context=12,
+        guard_tokens=1,
+    )
+    data["load"]["output_tokens"] = 8
+    experiment = PilotExperiment.model_validate(data)
+    lengths = await asyncio.to_thread(count_prompt_tokens, experiment)
+    assert lengths == [expected_tokens]
+    if overflows:
+        with pytest.raises(ValueError, match="Context overflow"):
+            check_context(experiment, lengths)
+    else:
+        assert check_context(experiment, lengths)["prompt_tokens"] == [expected_tokens]
 
 
 @pytest.mark.parametrize("stop", [None, "timeout", "signal"])

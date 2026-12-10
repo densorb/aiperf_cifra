@@ -47,6 +47,7 @@ def count_prompt_tokens(experiment: PilotExperiment) -> list[int]:
                 [{"role": "user", "content": prompt}],
                 tokenize=True,
                 add_generation_prompt=True,
+                return_dict=False,
             )
         )
         for prompt in experiment.prompts

@@ -1,6 +1,6 @@
 # Программа нагрузочных испытаний LLM сервиса Cifra48
 
-Обновлено: 10 декабря 2026 года. Статус: mock pilot принят, стенд готов к первому реальному CI smoke.
+Обновлено: 10 декабря 2026 года. Статус: mock pilot и первый реальный CI smoke приняты.
 
 Цель — получить воспроизводимую оценку ёмкости, задержек, устойчивости и качества
 обслуживания нашего LLM решения. Программа должна показывать, какие задачи и поток
@@ -13,7 +13,7 @@
 оператора. На LLM стенде доступен профиль `sglang/qwen3.8-flash-next/base`, `4x2`:
 четыре backend'а healthy, readiness gate открыт. Локальный HTTPS-вход проверен
 с benchmark VM с проверкой TLS и сохранением hostname/SNI. Реальный inference
-через AIPerf и telemetry пока не проверены; подготовлен ручной CI smoke (§16.6).
+через AIPerf подтверждён первым CI smoke (§16.6); telemetry ещё не подключена.
 Числа длительности и размеров нагрузки
 ниже — начальные параметры для калибровки, а не измеренная ёмкость или обещанный SLA.
 
@@ -464,6 +464,15 @@ AIPerf автоматически добавляет `/metrics` от inference U
 не измеряет удалённый сервер. Prometheus как постоянное хранилище необязателен
 для первых прогонов; для долговременной истории и alerting может быть добавлен
 отдельно. Snapshot после теста не заменяет сбор во время нагрузки.
+
+Проверка 10 декабря: в активном SGLang base/4x2 `--enable-metrics` включён у всех
+четырёх реплик; `10.200.241.26:8001–8004/metrics` отвечают 200 и отдают очередь,
+running requests, KV cache и счётчики токенов. DCGM Exporter и постоянного
+Prometheus на стенде пока нет. В первом real smoke оба collectors были явно
+выключены. Следующий этап — отдельный DCGM service и включение удалённого сбора
+GPU + всех четырёх backend'ов во время нагрузки, с проверкой coverage и привязкой
+GPU UUID к репликам. AIPerf уже умеет remote DCGM и временные server-metrics
+exports; Prometheus/Grafana нужны отдельно для постоянной истории и дашбордов.
 
 Нужны: очередь и running requests, KV-cache, cache hit, preemption/eviction,
 prompt/generation tokens, backend latency, speculative counters при наличии,
@@ -1011,7 +1020,25 @@ Drama штатно остановлена. Запущен неизменённы
 контекст 262144. Standctl находится в `available`, gate открыт. Модель закреплена
 на revision `236dfdf285828023ca3bcd3f37366c58a3469b13`; fingerprint профиля —
 `sha256:183683657b2d91ea85e82742b91a394ec9e678f13cbd613b5b317ebfba8e6d2e`.
-Нагрузка AIPerf на этот профиль пока не запускалась.
+До pipeline 2845 нагрузка AIPerf на этот профиль не запускалась.
+
+Первый реальный smoke принят по `artifacts(50).zip`, pipeline 2845 / job 11673,
+10 декабря, 10:34:42–10:35:22 UTC: оба CI/measurement verdict — `valid`, результат
+`pass`. Независимо проверены 2 warmup + 16 profiling, уникальность request IDs,
+отсутствие ошибок/отмен, p95/p99 из JSONL и canonical hashes experiment/config.
+TTFT p95 — 641.53 ms, E2E p95 — 2427.30 ms, измеряемая фаза — 26.12 s.
+При concurrency 1 получено 0.612 requests/s и 118.77 output tokens/s;
+это throughput данного smoke, не предел сервера. Фактический вход — 63–65 tokens,
+выход — 75–256 tokens. Все четыре container ID/started_at и active fingerprint
+до/после совпали; lease снят, итоговый режим `available`.
+
+В этом архиве обнаружен дефект `context_preflight.prompt_tokens=[2,2]`:
+Transformers по умолчанию возвращает BatchEncoding, и обвязка считала его поля.
+Исправление явно запрашивает список token IDs. Фактические latency/token metrics
+из request exports сохраняют смысл; preflight этого старого образа нельзя считать
+проверкой бюджета длинного контекста. Архив не переписывается. Перед длинными
+входами нужен выпуск исправленного runtime image, deploy и новый
+`AIPERF_RUN_IMAGE` digest в real job; одна правка исходников не обновит старый образ.
 
 Для первого прогона:
 

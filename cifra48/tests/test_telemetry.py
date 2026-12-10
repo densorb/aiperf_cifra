@@ -121,6 +121,13 @@ async def test_coverage_rejects_incomplete_collection(
     assert result["status"] == ("complete" if problem == "none" else "partial")
     assert result["run_id"] == "real-1-2"
     if problem == "none":
+        endpoint = result["endpoints"][experiment.telemetry.dcgm_url]
+        assert endpoint["optional_field_coverage"]["GPU-0"][
+            "DCGM_FI_DEV_XID_ERRORS"
+        ] == {
+            "observed_scrapes": 0,
+            "status": "unavailable",
+        }
         rows = [
             orjson.loads(line)
             for line in (

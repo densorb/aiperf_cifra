@@ -1207,3 +1207,12 @@ mock inference, четырьмя локальными fake SGLang metrics endpoi
 нормализованные ряды; `telemetry-coverage=complete`, exit 0, максимальный
 HTTP gap около 0.335 s. Это проверяет интеграцию форматов и collectors,
 не совместимость реального H200 exporter и не live-сетевой маршрут.
+
+
+На проверенном exporter 4.8.2 семь основных GPU-полей доступны на всех восьми
+H200, а `DCGM_FI_DEV_XID_ERRORS` отсутствует. Для smoke XID учитывается отдельно
+в `optional_field_coverage` по UUID. `status=unavailable` и
+`observed_scrapes=0` означают отсутствие измерений XID. `complete` относится
+к обязательным полям и полноте сбора. Если exporter отдаёт XID, сохраняются
+исходный ответ и временной ряд. По этому стенду пока нельзя делать выводы
+об отсутствии XID-событий из телеметрии AIPerf.

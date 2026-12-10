@@ -31,6 +31,14 @@ FINGERPRINT = "sha256:183683657b2d91ea85e82742b91a394ec9e678f13cbd613b5b317ebfba
 REVISION = "236dfdf285828023ca3bcd3f37366c58a3469b13"
 ENGINE = "lmsysorg/sglang@sha256:06e4f2ed21afde4ff513cda65070124e727ba23ccaeff7712b8c40e1097d611f"
 EXPORTER_IMAGE = "nvcr.io/nvidia/k8s/dcgm-exporter@sha256:e9030b4fca0c8f110032f3b151b030e7e9db56604b407cf79631e1a3218b35e0"
+EXPORTER_IMAGES = frozenset(
+    f"{source}@{EXPORTER_IMAGE.split('@', 1)[1]}"
+    for source in (
+        "nvcr.io/nvidia/k8s/dcgm-exporter",
+        "mirror.gcr.io/nvidia/dcgm-exporter",
+        "dh-mirror.gitverse.ru/nvidia/dcgm-exporter",
+    )
+)
 STATE = Path("/var/lib/llm-test-stand/state.json")
 ASSETS = (
     "config.json",
@@ -161,11 +169,7 @@ def snapshot() -> dict[str, Any]:
         timeout=10,
         check=True,
     )
-    image, container_id, status, started_at = exporter_result.stdout.strip().split()
-    if json.loads(image) != EXPORTER_IMAGE or status != "running":
-        raise RuntimeError(
-            "Pinned telemetry exporter is not running; deploy/check it through the stand pipeline"
-        )
+    exporter = exporter_metadata(exporter_result.stdout)
     return {
         "profile": PROFILE,
         "topology": "4x2",
@@ -174,14 +178,21 @@ def snapshot() -> dict[str, Any]:
         "context": 262144,
         "replicas": replicas,
         "gpu_inventory": inventory,
-        "exporter": {
-            "image": EXPORTER_IMAGE,
-            "container_id": container_id,
-            "started_at": started_at,
-        },
+        "exporter": exporter,
         "active": active,
         "mode": data["mode"],
     }
+
+
+def exporter_metadata(text: str) -> dict[str, str]:
+    """Validate pinned exporter identity across approved mirrors, retaining its source."""
+    image, container_id, status, started_at = text.strip().split()
+    image = json.loads(image)
+    if image not in EXPORTER_IMAGES or status != "running":
+        raise RuntimeError(
+            "Pinned telemetry exporter is not running; deploy/check it through the stand pipeline"
+        )
+    return {"image": image, "container_id": container_id, "started_at": started_at}
 
 
 def export_tokenizer() -> None:

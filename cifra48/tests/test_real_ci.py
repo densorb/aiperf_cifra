@@ -143,3 +143,26 @@ def tokenizer_contract(tmp_path: Path) -> None:
 async def test_tokenizer_archive_cannot_escape_cache(tmp_path: Path) -> None:
     """A malformed public asset bundle cannot write outside its staging directory."""
     await asyncio.to_thread(tokenizer_contract, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "mirror.gcr.io/nvidia/dcgm-exporter",
+        "dh-mirror.gitverse.ru/nvidia/dcgm-exporter",
+        "unapproved.example/nvidia/dcgm-exporter",
+    ],
+)
+def test_exporter_snapshot_accepts_only_pinned_approved_sources(source: str) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "stand_session", ROOT / "deploy/ci/stand-session.py"
+    )
+    stand = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stand)
+    image = source + "@" + stand.EXPORTER_IMAGE.split("@", 1)[1]
+    text = json.dumps(image) + " container-id running started-at"
+    if source.startswith("unapproved"):
+        with pytest.raises(RuntimeError, match="Pinned telemetry exporter"):
+            stand.exporter_metadata(text)
+    else:
+        assert stand.exporter_metadata(text)["image"] == image

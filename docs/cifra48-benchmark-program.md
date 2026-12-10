@@ -1112,7 +1112,9 @@ GitLab API текущей локальной учётной записи отд�
 
 1. Влить ветку стенда. В `developers/crl-llm-02` открыть web pipeline на protected
    main с `mode=telemetry`. Выполнить `telemetry_deploy` → `telemetry_check` на прежнем shell runner `crl-llm-02`.
-   До первого deploy оператор один раз выполняет bootstrap каталога/UFW, как
+   Exporter скачивается через mirror.gcr.io с прежним закреплённым digest;
+   прямой Docker Hub/NGC не используется. До первого deploy оператор один раз
+   выполняет bootstrap каталога/UFW, как
    для локального Nginx; новые Harbor variables не требуются. Команда и
    проверки — `docs/runbooks/ROLLOUT-AIPERF-TELEMETRY.md` стенда.
    Эти jobs управляют только отдельным Compose project `llm-test-telemetry`.

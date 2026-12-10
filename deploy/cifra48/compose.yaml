@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+services:
+  benchmark:
+    image: ${APP_IMAGE:?Pinned APP_IMAGE is required}
+    pull_policy: never
+    init: true
+    cpus: "2"
+    mem_limit: 4g
+    environment:
+      AIPERF_IMAGE_DIGEST: ${APP_IMAGE}
+    volumes:
+      - ${AIPERF_RESULTS_DIR:?Results directory is required}:/results
+    stop_grace_period: 15s

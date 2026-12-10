@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fill model identities, local tokenizer and provisional SLOs before planning.
+schema_version = "cifra48-pilot/v1"
+name = "r0-readiness"
+seed = 42
+prompts = ["Объясни, зачем нужна очередь запросов при нагрузке на сервис."]
+
+[model]
+served_name = "REPLACE_WITH_SERVED_MODEL_NAME"
+revision = "REPLACE_WITH_PINNED_MODEL_REVISION"
+tokenizer = "/tokenizers/target-model"
+# Declared limits from the stand configuration; confirm them at readiness.
+model_context = 262144
+engine_context = 262144
+route_context = 262144
+guard_tokens = 64
+
+[route]
+kind = "direct"
+url = "http://10.200.241.26:9000"
+path = "/v1/chat/completions"
+# api_key_env = "BENCHMARK_API_KEY"
+
+[load]
+mode = "concurrency"
+concurrency = 1
+requests = 16
+warmup_requests = 2
+output_tokens = 256
+output_policy = "natural"
+timeout = 120.0
+
+[runtime]
+workers = 1
+record_processors = 1
+wall_timeout = 600.0
+
+[slo]
+# Exploratory readiness thresholds, not an agreed product SLO.
+min_records = 16
+success_fraction = 1.0
+ttft_p95_ms = 10000.0
+latency_p95_ms = 120000.0
+
+# Add [resources] before resource comparisons: engine, engine_revision,
+# configuration_revision, gpu_model, gpu_count, replicas, tensor_parallel, gpu_pool.

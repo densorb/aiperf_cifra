@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+schema_version = "cifra48-pilot/v1"
+name = "qwen38-flash-next-base-4x2-smoke"
+seed = 42
+prompts = ["Кратко объясни, зачем сервису очередь запросов.", "Назови два способа измерения задержки сервиса."]
+
+[model]
+served_name = "qwen3.8-flash-next"
+revision = "236dfdf285828023ca3bcd3f37366c58a3469b13"
+tokenizer = "/tokenizers/target-model"
+model_context = 262144
+engine_context = 262144
+route_context = 262144
+guard_tokens = 64
+
+[route]
+kind = "direct"
+url = "https://llm2.cifra48.ru"
+api_key_env = "BENCHMARK_API_KEY"
+
+[load]
+mode = "concurrency"
+concurrency = 1
+requests = 16
+warmup_requests = 2
+output_tokens = 256
+output_policy = "natural"
+timeout = 120.0
+
+[runtime]
+workers = 1
+record_processors = 1
+wall_timeout = 600.0
+
+[slo]
+# Exploratory smoke criteria, not a product SLO or capacity claim.
+min_records = 16
+success_fraction = 1.0
+ttft_p95_ms = 10000.0
+latency_p95_ms = 120000.0
+
+[resources]
+engine = "sglang"
+engine_revision = "lmsysorg/sglang@sha256:06e4f2ed21afde4ff513cda65070124e727ba23ccaeff7712b8c40e1097d611f"
+configuration_revision = "sha256:183683657b2d91ea85e82742b91a394ec9e678f13cbd613b5b317ebfba8e6d2e"
+gpu_model = "NVIDIA H200"
+gpu_count = 8
+replicas = 4
+tensor_parallel = 2
+gpu_pool = "benchmark_full"

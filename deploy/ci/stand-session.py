@@ -30,7 +30,7 @@ PROFILE = "sglang/qwen3.8-flash-next/base"
 FINGERPRINT = "sha256:183683657b2d91ea85e82742b91a394ec9e678f13cbd613b5b317ebfba8e6d2e"
 REVISION = "236dfdf285828023ca3bcd3f37366c58a3469b13"
 ENGINE = "lmsysorg/sglang@sha256:06e4f2ed21afde4ff513cda65070124e727ba23ccaeff7712b8c40e1097d611f"
-EXPORTER_IMAGE = "registry.cifra48.ru/llm-test-stand/dcgm-exporter@sha256:e9030b4fca0c8f110032f3b151b030e7e9db56604b407cf79631e1a3218b35e0"
+EXPORTER_IMAGE = "nvcr.io/nvidia/k8s/dcgm-exporter@sha256:e9030b4fca0c8f110032f3b151b030e7e9db56604b407cf79631e1a3218b35e0"
 STATE = Path("/var/lib/llm-test-stand/state.json")
 ASSETS = (
     "config.json",

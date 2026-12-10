@@ -49,6 +49,15 @@ class GpuTelemetryConfig(BaseConfig):
         json_schema_extra={"x-kubernetes-preserve-unknown-fields": True},
     )
 
+    raw_export: bool = Field(
+        default=False,
+        description="Save every DCGM HTTP scrape, including unchanged responses and failures, under artifacts/metrics_raw. Response bodies may contain sensitive labels.",
+    )
+    include_default_endpoints: bool = Field(
+        default=True,
+        description="Probe default local DCGM URLs as well as explicit URLs. Disable for remote-only collection.",
+    )
+
     enabled: Annotated[
         bool,
         Field(

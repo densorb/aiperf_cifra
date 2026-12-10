@@ -12,13 +12,15 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from pathlib import Path
+from typing import Any, Generic, TypeVar
 
 import aiohttp
 
 from aiperf.common.environment import Environment
 from aiperf.common.exceptions import IncompatibleMetricsEndpointError
 from aiperf.common.hooks import background_task, on_init, on_stop
+from aiperf.common.metrics_raw import RawMetricsWriter
 from aiperf.common.mixins import AIPerfLifecycleMixin
 from aiperf.common.models import ErrorDetails
 from aiperf.common.redact import redact_url
@@ -276,7 +278,17 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         # short-circuit so we don't spam parse failures at the scrape interval.
         self._endpoint_disabled: bool = False
         self._collection_task: asyncio.Task | None = None
+        self._raw_writer: RawMetricsWriter | None = None
         super().__init__(**kwargs)
+
+    def enable_raw_export(self, directory: Path) -> None:
+        """Opt in to response-body evidence; the endpoint identifier is redacted."""
+        self._raw_writer = RawMetricsWriter(directory, self._display_url)
+
+    async def _write_raw_event(self, **event: Any) -> None:
+        """Persist HTTP evidence only when the benchmark explicitly requests it."""
+        if self._raw_writer:
+            await self._raw_writer.write(**event)
 
     @property
     def endpoint_url(self) -> str:
@@ -490,10 +502,26 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         Returns:
             True if endpoint is reachable with HTTP 200
         """
+        started_ns = time.time_ns()
         try:
             async with session.get(self._endpoint_url) as response:
+                if self._raw_writer:
+                    await self._raw_writer.write(
+                        kind="probe",
+                        started_ns=started_ns,
+                        finished_ns=time.time_ns(),
+                        status=response.status,
+                    )
                 return response.status == 200
         except (TimeoutError, aiohttp.ClientError) as exc:
+            if self._raw_writer:
+                await self._raw_writer.write(
+                    kind="probe",
+                    started_ns=started_ns,
+                    finished_ns=time.time_ns(),
+                    status=None,
+                    error=type(exc).__name__,
+                )
             # Both halves are redacted: the endpoint may embed userinfo, and
             # some aiohttp errors (InvalidUrlClientError) render the requested
             # URL verbatim in their repr, credentials included.
@@ -621,6 +649,8 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
             raise RuntimeError("HTTP session not initialized")
 
         trace_ctx = object()
+        started_ns = time.time_ns()
+        status: int | None = None
 
         try:
             if session.closed:
@@ -629,6 +659,7 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
             async with session.get(
                 self._endpoint_url, trace_request_ctx=trace_ctx
             ) as response:
+                status = response.status
                 response.raise_for_status()
                 content_type = response.headers.get("content-type", "").lower()
                 # Prometheus exposition is text/plain; servers like TRT-LLM
@@ -645,6 +676,13 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
 
             timing = self._trace_timing.pop(trace_ctx, HttpTraceTiming())
             timing.end_perf_ns = time.perf_counter_ns()
+            await self._write_raw_event(
+                kind="scrape",
+                started_ns=started_ns,
+                finished_ns=time.time_ns(),
+                status=status,
+                text=text,
+            )
 
             # Deduplicate using hash of response text
             # NOTE: Python's built-in hash function is not a secure hash, and is not stable, but it is fast
@@ -658,9 +696,16 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
                 is_duplicate=is_duplicate,
                 content_type=content_type or None,
             )
-        except (aiohttp.ClientConnectionError, RuntimeError) as e:
+        except Exception as e:
             if self.stop_requested or session.closed:
                 raise asyncio.CancelledError from e
+            await self._write_raw_event(
+                kind="scrape",
+                started_ns=started_ns,
+                finished_ns=time.time_ns(),
+                status=status,
+                error=type(e).__name__,
+            )
             raise
         finally:
             self._trace_timing.pop(trace_ctx, None)

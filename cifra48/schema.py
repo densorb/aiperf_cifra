@@ -175,6 +175,45 @@ class PilotResources(AIPerfBaseModel):
     gpu_pool: str = Field(min_length=1, description="Reserved stand pool identity.")
 
 
+class PilotTelemetry(AIPerfBaseModel):
+    """Explicit metrics paths independent of the inference load-balancing path."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    dcgm_url: str = Field(description="Credential-free remote DCGM /metrics URL.")
+    server_urls: list[str] = Field(
+        min_length=1, description="Distinct per-replica /metrics URLs."
+    )
+    max_gap_seconds: float = Field(
+        default=3.0,
+        gt=0,
+        allow_inf_nan=False,
+        description="Largest allowed collection gap within either phase, including phase edges.",
+    )
+
+    @model_validator(mode="after")
+    def validate_urls(self) -> Self:
+        """Keep metrics credentials and interpolation out of persisted experiments."""
+        urls = [self.dcgm_url, *self.server_urls]
+        for value in urls:
+            url = urlsplit(value)
+            if (
+                url.scheme not in {"http", "https"}
+                or not url.hostname
+                or url.username is not None
+                or url.password is not None
+                or url.query
+                or url.fragment
+                or url.path != "/metrics"
+                or any(marker in value for marker in ("${", "{{", "{%"))
+            ):
+                raise ValueError(
+                    "telemetry URLs must be credential-free HTTP(S) /metrics URLs"
+                )
+        if len(set(urls)) != len(urls):
+            raise ValueError("telemetry endpoints must be distinct")
+        return self
+
+
 class PilotExperiment(AIPerfBaseModel):
     """Single-turn chat contract shared by offline planning and endpoint execution."""
 
@@ -204,6 +243,10 @@ class PilotExperiment(AIPerfBaseModel):
     )
     resources: PilotResources | None = Field(
         default=None, description="Declared serving resources; unverified until P2."
+    )
+    telemetry: PilotTelemetry | None = Field(
+        default=None,
+        description="Opt-in native DCGM and per-backend collectors with raw evidence and coverage checks.",
     )
 
     @property

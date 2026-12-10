@@ -4,6 +4,11 @@ name = "qwen38-flash-next-base-4x2-smoke"
 seed = 42
 prompts = ["Кратко объясни, зачем сервису очередь запросов.", "Назови два способа измерения задержки сервиса."]
 
+[telemetry]
+dcgm_url = "http://10.200.241.26:8900/metrics"
+server_urls = ["http://10.200.241.26:8001/metrics", "http://10.200.241.26:8002/metrics", "http://10.200.241.26:8003/metrics", "http://10.200.241.26:8004/metrics"]
+max_gap_seconds = 3.0
+
 [model]
 served_name = "qwen3.8-flash-next"
 revision = "236dfdf285828023ca3bcd3f37366c58a3469b13"

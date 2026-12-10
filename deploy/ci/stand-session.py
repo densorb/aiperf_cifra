@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import csv
 import hashlib
 import io
 import json
@@ -29,6 +30,7 @@ PROFILE = "sglang/qwen3.8-flash-next/base"
 FINGERPRINT = "sha256:183683657b2d91ea85e82742b91a394ec9e678f13cbd613b5b317ebfba8e6d2e"
 REVISION = "236dfdf285828023ca3bcd3f37366c58a3469b13"
 ENGINE = "lmsysorg/sglang@sha256:06e4f2ed21afde4ff513cda65070124e727ba23ccaeff7712b8c40e1097d611f"
+EXPORTER_IMAGE = "registry.cifra48.ru/llm-test-stand/dcgm-exporter@sha256:e9030b4fca0c8f110032f3b151b030e7e9db56604b407cf79631e1a3218b35e0"
 STATE = Path("/var/lib/llm-test-stand/state.json")
 ASSETS = (
     "config.json",
@@ -68,6 +70,29 @@ def snapshot() -> dict[str, Any]:
         or active.get("fingerprint") != FINGERPRINT
     ):
         raise RuntimeError("The requested base/4x2 serving fingerprint is not active")
+    inventory_result = subprocess.run(
+        [
+            "nvidia-smi",
+            "--query-gpu=index,uuid,name,driver_version,memory.total",
+            "--format=csv,noheader,nounits",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    inventory = [
+        dict(
+            zip(
+                ("index", "uuid", "model", "driver", "memory_total_mib"),
+                (value.strip() for value in row),
+                strict=True,
+            )
+        )
+        for row in csv.reader(io.StringIO(inventory_result.stdout))
+    ]
+    gpu_uuids = {item["index"]: item["uuid"] for item in inventory}
+    gpu_uuids.update({item["uuid"]: item["uuid"] for item in inventory})
     replicas = []
     devices = []
     for index in range(4):
@@ -89,6 +114,7 @@ def snapshot() -> dict[str, Any]:
             or argument(args, "--served-model-name") != "qwen3.8-flash-next"
             or argument(args, "--context-length") != "262144"
             or "--speculative-algorithm" in args
+            or "--enable-metrics" not in args
         ):
             raise RuntimeError(
                 "Replica model/context/base arguments differ from the smoke contract"
@@ -101,6 +127,13 @@ def snapshot() -> dict[str, Any]:
         if len(gpu) != 2:
             raise RuntimeError("Each serving replica must reserve two GPUs")
         devices.extend(gpu)
+        port = 8001 + index
+        if item["NetworkSettings"]["Ports"].get("8000/tcp") != [
+            {"HostIp": "10.200.241.26", "HostPort": str(port)}
+        ]:
+            raise RuntimeError(
+                "Replica metrics binding differs from the fixed contract"
+            )
         replicas.append(
             {
                 "name": name,
@@ -109,10 +142,30 @@ def snapshot() -> dict[str, Any]:
                 "image_id": item["Image"],
                 "image": item["Config"]["Image"],
                 "gpu_ids": gpu,
+                "gpu_uuids": [gpu_uuids[device] for device in gpu],
+                "metrics_url": f"http://10.200.241.26:{port}/metrics",
             }
         )
     if len(set(devices)) != 8:
         raise RuntimeError("Serving replicas do not cover eight distinct GPUs")
+    exporter_result = subprocess.run(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            "{{json .Config.Image}} {{.Id}} {{.State.Status}} {{.State.StartedAt}}",
+            "llm-test-dcgm-exporter",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    image, container_id, status, started_at = exporter_result.stdout.strip().split()
+    if json.loads(image) != EXPORTER_IMAGE or status != "running":
+        raise RuntimeError(
+            "Pinned telemetry exporter is not running; deploy/check it through the stand pipeline"
+        )
     return {
         "profile": PROFILE,
         "topology": "4x2",
@@ -120,6 +173,12 @@ def snapshot() -> dict[str, Any]:
         "model_revision": REVISION,
         "context": 262144,
         "replicas": replicas,
+        "gpu_inventory": inventory,
+        "exporter": {
+            "image": EXPORTER_IMAGE,
+            "container_id": container_id,
+            "started_at": started_at,
+        },
         "active": active,
         "mode": data["mode"],
     }

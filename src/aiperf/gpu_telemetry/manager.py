@@ -21,7 +21,7 @@ from aiperf.common.messages import (
     TelemetryRecordsMessage,
     TelemetryStatusMessage,
 )
-from aiperf.common.mixins import BaselineCollectorMixin
+from aiperf.common.mixins import BaselineCollectorMixin, BaseMetricsCollectorMixin
 from aiperf.common.models import ErrorDetails, TelemetryRecord
 from aiperf.common.protocols import PushClientProtocol
 from aiperf.common.redact import redact_url
@@ -90,6 +90,11 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
         self._collector_id_to_url: dict[str, str] = {}
 
         gpu_telemetry_cfg = self.run.cfg.gpu_telemetry
+        self._raw_export_dir = (
+            self.run.cfg.artifacts.dir / "metrics_raw"
+            if gpu_telemetry_cfg.raw_export
+            else None
+        )
         self._telemetry_disabled = not gpu_telemetry_cfg.enabled
         # "Explicitly configured" means the user supplied URLs or a replay
         # metrics file. ``urls`` is always ``[]`` when unset (no None vs []
@@ -112,14 +117,19 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
         self._user_provided_endpoints = [
             ep
             for ep in valid_endpoints
-            if ep not in Environment.GPU.DEFAULT_DCGM_ENDPOINTS
+            if not gpu_telemetry_cfg.include_default_endpoints
+            or ep not in Environment.GPU.DEFAULT_DCGM_ENDPOINTS
         ]
 
         # Combine defaults + user endpoints, preserving order and removing duplicates
         self._dcgm_endpoints = list(
             dict.fromkeys(
-                list(Environment.GPU.DEFAULT_DCGM_ENDPOINTS)
-                + self._user_provided_endpoints
+                (
+                    list(Environment.GPU.DEFAULT_DCGM_ENDPOINTS)
+                    if gpu_telemetry_cfg.include_default_endpoints
+                    else []
+                )
+                + valid_endpoints
             )
         )
 
@@ -268,6 +278,10 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
                 # Collectors stay keyed by the real URL, which is unique; every
                 # value that reaches records, logs or status uses the redacted one.
                 source_identifier = collector.endpoint_url
+                if self._raw_export_dir is not None and isinstance(
+                    collector, BaseMetricsCollectorMixin
+                ):
+                    collector.enable_raw_export(self._raw_export_dir)
                 shown = redact_url(source_identifier)
                 configured_sources.append(shown)
                 is_reachable = await collector.is_url_reachable()

@@ -130,6 +130,15 @@ class ServerMetricsConfig(BaseConfig):
         json_schema_extra={"x-kubernetes-preserve-unknown-fields": True},
     )
 
+    include_inference_endpoints: bool = Field(
+        default=True,
+        description="Also scrape /metrics derived from inference URLs. Disable when explicit URLs identify individual backends behind a load balancer.",
+    )
+    raw_export: bool = Field(
+        default=False,
+        description="Save every HTTP scrape, including unchanged responses and failures, under artifacts/metrics_raw. Response bodies may contain sensitive labels.",
+    )
+
     enabled: Annotated[
         bool,
         Field(

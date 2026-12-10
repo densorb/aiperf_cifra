@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
+import orjson
 import pytest
 
 from aiperf.common.environment import Environment
@@ -393,3 +396,40 @@ class TestReachabilityProbeRedactsCredentials:
         assert self.SECRET not in caplog.text, (
             "endpoint credentials leaked into the reachability probe log"
         )
+
+
+@pytest.mark.asyncio
+async def test_raw_export_keeps_unchanged_responses_and_http_failures(
+    tmp_path: Path,
+) -> None:
+    """Deduplication must not erase collection heartbeats or failed attempts."""
+    collector = ConcreteCollector(
+        endpoint_url="http://exporter/metrics",
+        collection_interval=1.0,
+        reachability_timeout=1.0,
+    )
+    collector.enable_raw_export(tmp_path)
+    response = MagicMock(status=200, headers={"content-type": "text/plain"})
+    response.text = AsyncMock(return_value="test_metric 0\n")
+    context = MagicMock()
+    context.__aenter__ = AsyncMock(return_value=response)
+    context.__aexit__ = AsyncMock(return_value=None)
+    session = MagicMock(closed=False)
+    session.get.return_value = context
+    collector._session = session
+    first = await collector._fetch_metrics_text()
+    second = await collector._fetch_metrics_text()
+    assert not first.is_duplicate and second.is_duplicate
+    response.status = 503
+    response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+        MagicMock(), (), status=503
+    )
+    with pytest.raises(aiohttp.ClientResponseError):
+        await collector._fetch_metrics_text()
+    rows = [
+        orjson.loads(line)
+        for line in next(tmp_path.glob("*.jsonl")).read_bytes().splitlines()
+    ]
+    assert [row["status"] for row in rows] == [200, 200, 503]
+    assert rows[0]["text"] == rows[1]["text"]
+    assert rows[-1]["error"] == "ClientResponseError"

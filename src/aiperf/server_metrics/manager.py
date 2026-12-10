@@ -206,7 +206,11 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
 
         # Collect metrics from all endpoint URLs (for multi-URL load balancing)
         self._server_metrics_endpoints: list[str] = []
-        for url in self.run.cfg.endpoint.urls:
+        for url in (
+            self.run.cfg.endpoint.urls
+            if self.run.cfg.server_metrics.include_inference_endpoints
+            else []
+        ):
             normalized_url = normalize_metrics_endpoint_url(url)
             if normalized_url not in self._server_metrics_endpoints:
                 self._server_metrics_endpoints.append(normalized_url)
@@ -321,6 +325,8 @@ class ServerMetricsManager(BaselineCollectorMixin, BaseComponentService):
                 collector_id=redact_url(endpoint_url),
             )
             self._attach_phase_scoped_collection(collector)
+            if self.run.cfg.server_metrics.raw_export:
+                collector.enable_raw_export(self.run.cfg.artifacts.dir / "metrics_raw")
 
             try:
                 is_reachable = await collector.is_url_reachable()

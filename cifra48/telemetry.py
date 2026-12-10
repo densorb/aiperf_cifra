@@ -25,8 +25,8 @@ GPU_FIELDS = (
     "DCGM_FI_DEV_GPU_TEMP",
     "DCGM_FI_DEV_MEM_COPY_UTIL",
     "DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION",
-    "DCGM_FI_DEV_XID_ERRORS",
 )
+OPTIONAL_GPU_FIELDS = ("DCGM_FI_DEV_XID_ERRORS",)
 SERVER_FIELDS = (
     "sglang:num_running_reqs",
     "sglang:num_queue_reqs",
@@ -260,6 +260,19 @@ async def collect_evidence(output: Path, experiment: PilotExperiment) -> dict[st
             ]
             for key in keys
         }
+        if url == telemetry.dcgm_url:
+            state["optional_field_coverage"] = {
+                key: {
+                    name: {
+                        "observed_scrapes": state["fields"].get(key, {}).get(name, 0),
+                        "status": "observed"
+                        if state["fields"].get(key, {}).get(name)
+                        else "unavailable",
+                    }
+                    for name in OPTIONAL_GPU_FIELDS
+                }
+                for key in keys
+            }
         if any(state["incomplete_fields"].values()):
             issues.append(url + ": fields missing from some successful scrapes")
     result = {

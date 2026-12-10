@@ -1111,9 +1111,10 @@ GitLab API текущей локальной учётной записи отд�
 Оператор выполняет:
 
 1. Влить ветку стенда. В `developers/crl-llm-02` открыть web pipeline на protected
-   main с `mode=telemetry`. Выполнить `telemetry_import` → `telemetry_deploy` →
-   `telemetry_check`. Требования к Harbor project/robot и firewall описаны в
-   `docs/TESTER-HANDOFF.md` стенда, раздел «AIPerf: отдельный DCGM exporter».
+   main с `mode=telemetry`. Выполнить `telemetry_deploy` → `telemetry_check` на прежнем shell runner `crl-llm-02`.
+   До первого deploy оператор один раз выполняет bootstrap каталога/UFW, как
+   для локального Nginx; новые Harbor variables не требуются. Команда и
+   проверки — `docs/runbooks/ROLLOUT-AIPERF-TELEMETRY.md` стенда.
    Эти jobs управляют только отдельным Compose project `llm-test-telemetry`.
    Модели, ingress, DNS и мосты не меняются. Не запускать exporter maintenance
    одновременно с benchmark: node lock/lease запрещает такой запуск.

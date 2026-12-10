@@ -25,6 +25,7 @@ CMD ["--help"]
 
 FROM runtime AS check
 USER root
+COPY deploy/ci ./deploy/ci
 RUN --mount=type=cache,target=/tmp/.cache/uv uv sync --locked --no-default-groups --extra dev
 RUN bash cifra48/check.sh /tmp/cifra48-check
 

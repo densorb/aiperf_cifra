@@ -74,3 +74,26 @@ benchmark:mock:
     - if: '$CI_PIPELINE_SOURCE == "web"'
       when: manual
       allow_failure: false
+
+# Runs the already deployed image against an already available fixed profile.
+# It never starts/reconfigures a model and does not require a new image build.
+benchmark:real-smoke:
+  extends: .ssh-compose-deploy
+  stage: benchmark
+  needs: []
+  resource_group: aiperf-cifra-vm
+  timeout: 20m
+  environment:
+    name: benchmark-real
+  variables:
+    AIPERF_RUN_IMAGE: registry.cifra48.ru/aiperf-cifra/aiperf-cifra@sha256:4ae82e4adb97597f057e6cf7dd60545b6e2b79efdec9e6e01b143eb7bb386c03
+  script:
+    - bash deploy/ci/run-real-via-ssh.sh
+  artifacts:
+    when: always
+    paths: [artifacts/real/]
+    expire_in: 7 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual
+      allow_failure: false

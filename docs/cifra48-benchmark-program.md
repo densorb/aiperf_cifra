@@ -1,6 +1,6 @@
 # Программа нагрузочных испытаний LLM сервиса Cifra48
 
-Обновлено: 9 декабря 2026 года. Статус: mock pilot принят, готовим реальные испытания.
+Обновлено: 10 декабря 2026 года. Статус: mock pilot принят, стенд готов к первому реальному CI smoke.
 
 Цель — получить воспроизводимую оценку ёмкости, задержек, устойчивости и качества
 обслуживания нашего LLM решения. Программа должна показывать, какие задачи и поток
@@ -9,10 +9,11 @@
 восстанавливается. Результат пригоден для инженерных решений и демонстрации
 заказчикам с указанием условий измерения.
 
-LLM стенд сейчас недоступен. Сборка, Harbor, доставка и mock-прогон на benchmark VM
-подтверждены артефактами оператора. Добавлены single-turn executor реальных маршрутов
-и подготовка инженерных серий; проверяем их на собственном HTTP mock.
-Доступность реального Nginx, backend'ов и telemetry ещё не проверена.
+Сборка, Harbor, доставка и mock-прогон на benchmark VM подтверждены артефактами
+оператора. На LLM стенде доступен профиль `sglang/qwen3.8-flash-next/base`, `4x2`:
+четыре backend'а healthy, readiness gate открыт. Локальный HTTPS-вход проверен
+с benchmark VM с проверкой TLS и сохранением hostname/SNI. Реальный inference
+через AIPerf и telemetry пока не проверены; подготовлен ручной CI smoke (§16.6).
 Числа длительности и размеров нагрузки
 ниже — начальные параметры для калибровки, а не измеренная ёмкость или обещанный SLA.
 
@@ -772,11 +773,21 @@ Env context limits и orchestration target дополнительно свере
 Образ: `registry.cifra48.ru/aiperf-cifra/aiperf-cifra@sha256:1b74800b1f3450da9717b1e1897c19e1c2c80c29d18a4f04c34729b00a2eb431`.
 Это проверка обвязки на mock, а не измерение реального LLM стенда.
 
+Повторный выпуск проверен по `artifacts(49).zip`: pipeline 2803, job 11494,
+9 декабря 2026, 09:08:49–09:08:54 UTC. Новый image reference:
+`registry.cifra48.ru/aiperf-cifra/aiperf-cifra@sha256:4ae82e4adb97597f057e6cf7dd60545b6e2b79efdec9e6e01b143eb7bb386c03`.
+Результат независимо пересчитан из JSONL и summary: `valid + pass`,
+8 profiling и 2 warmup, все request IDs уникальны, ошибок/отмен нет, exit code 0.
+Hashes experiment/config/dataset/lock совпали. В артефактах есть новые поля
+runtime, output policy, фактические длины и p99. Это подтверждает исполнение
+обновлённого образа на VM и возврат результатов; реальный endpoint и выполнение
+полной инженерной серии на VM этим mock-прогоном не проверяются.
+
 Реализация находится в `cifra48/`, независимо от upstream CLI и plugins.
 Это первый небольшой исполняемый контракт `cifra48-pilot/v1`, а не реализация
 всей будущей схемы `cifra48-experiment/v1`. Помимо собственного loopback mock server
 добавлен явный запуск R0/R1/R2 при наличии локального tokenizer с chat template.
-Runtime readiness и serving identity реального стенда ещё не подтверждены.
+Readiness и serving identity профиля base/4x2 проверены 10 декабря (§16.6).
 Агентные workloads и telemetry появятся в следующих этапах.
 
 ### 16.1 Что уже делает обвязка
@@ -883,20 +894,22 @@ Compose pilot ограничен 2 CPU / 4 ГБ, не публикует HTTP-п
 
 **Общий lock со старым `local_llm_test_suite` ещё не интегрирован:** его jobs не
 знают о новом lock. До этой интеграции не запускать старый тестер одновременно
-с новым измерительным опытом. Реальные нагрузочные jobs в этой версии не добавлены.
+с новым измерительным опытом. Первый реальный CI job описан в §16.6.
 
 На 8 декабря VM проверена на чтение: 16 CPU, около 62 GiB RAM, диск около 193 GiB,
 Docker/Compose и runner активны. На 9 декабря shared SSH delivery, credentials,
 запуск контейнера и возврат результатов подтверждены job 11483. Mock-job использует
-общий SSH runner и не зависит от runner недоступного LLM стенда. Последующие изменения
-executor/серий пока подготовлены локально и этим старым image digest не покрываются.
+общий SSH runner и не зависит от runner недоступного LLM стенда. Повторный mock-run
+нового образа подтверждён job 11494; реальные маршруты и инженерные серии на VM
+пока не запускались. Readiness локального Nginx и четырёх backend'ов подтверждён
+10 декабря; следующий live этап — короткий single-turn R0 и подключение telemetry.
 
 ### 16.4 Реальные single-turn прогоны и инженерные серии
 
 `run` явно отправляет нагрузку; `plan` и `suite-plan` не обращаются к inference API.
 Образцы: `cifra48/experiments/r0-template.toml` и `engineering-suite.toml`.
-В R0 точка входа — `http://10.200.241.26:9000`, локальный Nginx из checkout стенда.
-Фактический маршрут подтверждаем после восстановления доступа.
+В общем R0 template точка входа — `http://10.200.241.26:9000`.
+Первый CI smoke использует локальный HTTPS того же Nginx (§16.6).
 
 До запуска заполнить served model name, revision, локальный tokenizer, проверенные
 лимиты контекста и рабочие SLO. Образец содержит exploratory thresholds; это ещё
@@ -961,11 +974,10 @@ GPU model/count/pool, replicas и TP. Это декларация операто
 останавливается и сохраняет частичный отчёт. Уже начатые каталоги не переиспользуются.
 Старые pilot artifacts продолжают проверяться по исходным сохранённым полям.
 
-В CI пока остаётся только ручной `benchmark:mock`. Реальный runner проверяется
-локальным HTTP fixture; remote запуск серий и доставка tokenizer/секретов ещё
-не подключены. Compose limits 2 CPU / 4 GiB относятся к smoke. При подключении
-real job нужны отдельные limits, read-only tokenizer mount, доставка выбранного
-secret и общий host lock со старым тестером.
+В CI добавлен ручной `benchmark:real-smoke` с доставкой tokenizer и выбранного
+client secret (§16.6). Remote запуск полной серии ещё не подключён. Compose limits
+2 CPU / 4 GiB относятся к mock; real smoke ограничен 12 CPU / 48 GiB.
+Общий host lock со старым тестером по-прежнему требует отдельной интеграции.
 
 ### 16.5 Обновления официального AIPerf
 
@@ -983,3 +995,72 @@ focused contracts и mock success/failure, затем выпускаем нов�
 экспорта отдельно проверяем сопоставимость baseline. Автоматического merge/pull
 upstream при запуске benchmark нет. Основной код AIPerf остаётся полным;
 наши CLI, методика и orchestration находятся отдельно в `cifra48/` и `deploy/`.
+
+### 16.6 Первый реальный запуск через CI
+
+На 10 декабря локальный TLS активирован в существующем `llm-test-proxy`:
+`least_conn`, upstream keepalive, SSE и readiness gate standctl сохранены.
+Wildcard chain и private key находятся вне Git в закрытом runtime-каталоге
+`/var/lib/llm-test-ingress/private/tls`; срок сертификата — 4 января 2027 года.
+Его обновление выполняется по ingress runbook стенда с `nginx -t` и graceful reload.
+Сохранены два dev client token и прежнее преобразование Authorization для backend.
+Центральный Nginx и DNS не менялись, мосты не входят в текущий этап.
+
+Drama штатно остановлена. Запущен неизменённый профиль
+`sglang/qwen3.8-flash-next/base`, `4x2`: восемь GPU, четыре healthy реплики по две GPU,
+контекст 262144. Standctl находится в `available`, gate открыт. Модель закреплена
+на revision `236dfdf285828023ca3bcd3f37366c58a3469b13`; fingerprint профиля —
+`sha256:183683657b2d91ea85e82742b91a394ec9e678f13cbd613b5b317ebfba8e6d2e`.
+Нагрузка AIPerf на этот профиль пока не запускалась.
+
+Для первого прогона:
+
+1. Влить изменения обвязки и CI в **protected main** проекта `testers/aiperf_cifra`.
+2. В его CI/CD variables добавить `AIPERF_ENDPOINT_API_KEY`: значение существующего
+   **dev client token**, например `NGINX_CLIENT_BEARER_TOKEN_1` из проекта стенда.
+   Это клиентский ключ входа Nginx. Настройки: Protected, Masked/Hidden,
+   expansion OFF, environment scope `benchmark-real`. Значение не отправлять в чат.
+3. Создать web pipeline на main и вручную запустить `benchmark:real-smoke`.
+   Новый build/deploy/mock для этого не нужен: используется уже развёрнутый image
+   `registry.cifra48.ru/aiperf-cifra/aiperf-cifra@sha256:4ae82e4adb97597f057e6cf7dd60545b6e2b79efdec9e6e01b143eb7bb386c03`.
+4. Скачать `artifacts/real/`, проверить `ci-validation.json` и
+   `run/evaluation.json`. Оба должны иметь `run_status: valid`, у evaluation
+   дополнительно требуется `product_status: pass`. После этого выбирать первую
+   инженерную серию, а не запускать весь набор из 84 опытов сразу.
+
+Job резервирует стенд через штатный standctl lease, проверяет профиль, revision,
+контекст, образы и четыре контейнера до и после нагрузки. Он не переключает
+модель и не меняет serving. Публичные tokenizer assets копируются из закреплённого
+snapshot без весов и engine secrets; hashes проверяются перед read-only mount.
+Client secret доставляется в файл 0600, не включается в логи/artifacts и удаляется
+при cleanup. Перед экспортом результаты проверяются на присутствие значения ключа.
+
+Маршрут: benchmark VM → `https://llm2.cifra48.ru` → локальный TLS Nginx `.26` →
+активные backend'ы. Только benchmark-контейнер получает hostname mapping
+`llm2.cifra48.ru:10.200.241.26`; hostname/SNI и проверка TLS сохраняются.
+Глобальный DNS по-прежнему указывает на центральный Nginx. Для AIPerf этот
+контейнерный mapping исключает центральный узел из пути уже сейчас.
+
+Preset `qwen38-flash-next-base-4x2-smoke.toml`: 2 warmup + 16 измеряемых запросов,
+concurrency 1, natural EOS, output cap 256, request timeout 120 s, wall timeout 600 s.
+Критерии первого smoke: success 100%, TTFT p95 ≤10 s, E2E p95 ≤120 s.
+Это предварительные инженерные пороги на малой выборке, не оценка ёмкости,
+качества ответа или окончательные продуктовые SLO. Ограничения генератора:
+12 CPU / 48 GiB, один worker; job timeout 20 минут, stand lease — 25 минут.
+
+Cleanup сначала подтверждает остановку собственного benchmark-контейнера, затем
+освобождает lease и сравнивает serving metadata. При невозможности подтвердить
+остановку lease сохраняется для разбора оператором. При жёстком падении runner
+cleanup не гарантирован: перед ручным lease release проверить собственный
+контейнер `aiperf-real-<pipeline>-<job>` на benchmark VM и состояние standctl.
+Срок lease сам по себе не доказывает остановку генератора. Raw exports, hashes,
+evaluation, host execution и snapshots состояния остаются в artifacts на 7 дней.
+
+Штатные будущие переключения выполняются job `stand_switch` проекта
+`developers/crl-llm-02`: `STAND_PROFILE=sglang/qwen3.8-flash-next/base`,
+`STAND_TOPOLOGY=4x2`, `STAND_FORCE=false`, ожидаемый fingerprint — указанный выше.
+Если установленная control-plane revision отстаёт от выбранного CI commit,
+сначала выполнить `stand_control_plane_deploy`; она не требует рестарта моделей.
+`stand_proxy_start` для уже активного TLS не использовать. Первый smoke использует
+уже готовый профиль; сквозное переключение модели и запуск серии из одного pipeline
+будут отдельным этапом после приёмки этого прогона.

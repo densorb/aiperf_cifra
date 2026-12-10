@@ -20,6 +20,10 @@ remote_job="/opt/aiperf-cifra/jobs/$run_id"
 umask 077
 work=$(mktemp -d)
 mkdir -p artifacts/real
+if [[ -n ${AIPERF_CASE_FILE:-} ]]; then
+  cp "$AIPERF_CASE_FILE" "$work/case.json"
+fi
+diagnostic_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 lease_attempted=0
 run_started=0
 uploaded=0
@@ -38,7 +42,10 @@ cleanup() {
   else
     stopped=0
   fi
-  if (( run_started )); then
+  if (( uploaded )); then
+    ssh "${ssh_options[@]}" "$stand" "sudo -n python3 - --since '$diagnostic_since'" < deploy/ci/stand-diagnostics.py > artifacts/real/stand-diagnostics.json || result=1
+  fi
+  if (( run_started && stopped == 0 )); then
     # Export scans for the endpoint credential before writing any artifact bytes.
     if ! ssh "${ssh_options[@]}" "$benchmark" "sudo -n python3 - export '$run_id'" < deploy/ci/benchmark-host.py \
       | tar --no-same-owner -xzf - -C artifacts/real; then result=1; fi
@@ -48,9 +55,12 @@ cleanup() {
   fi
   if [[ -s $work/stand-before.json ]]; then cp "$work/stand-before.json" artifacts/real/stand-before.json; fi
   if ! python3 - artifacts/real <<'PY'
-import json,sys
+import json,os,sys
 from pathlib import Path
 root=Path(sys.argv[1]); issues=[]
+diagnostics=root/'stand-diagnostics.json'
+if diagnostics.is_file():
+    diagnostics.write_text(diagnostics.read_text().replace(os.environ['AIPERF_ENDPOINT_API_KEY'], '<redacted>'))
 try:
     before=json.loads((root/'stand-before.json').read_text())
     after=json.loads((root/'stand-after.json').read_text())
@@ -83,9 +93,16 @@ cp cifra48/experiments/qwen38-flash-next-base-4x2-smoke.toml "$work/experiment.t
 printf 'BENCHMARK_API_KEY=%s\n' "$AIPERF_ENDPOINT_API_KEY" > "$work/endpoint.env"
 lease_attempted=1
 ssh "${ssh_options[@]}" "$stand" "sudo -n python3 - acquire '$run_id' --commit '$CI_COMMIT_SHA'" < deploy/ci/stand-session.py > "$work/stand-before.json"
+cp "$work/stand-before.json" artifacts/real/stand-before.json
+diagnostic_since=$(python3 - "$work/stand-before.json" "$diagnostic_since" <<'PYTHON'
+import json,sys
+from pathlib import Path
+print(json.loads(Path(sys.argv[1]).read_text()).get('captured_at', sys.argv[2]))
+PYTHON
+)
 ssh "${ssh_options[@]}" "$benchmark" "sudo -n install -d -m 0700 '$remote_job'" </dev/null
 uploaded=1
-tar -cf - -C "$work" experiment.toml endpoint.env stand-before.json tokenizer.tar \
+tar -cf - -C "$work" experiment.toml endpoint.env stand-before.json tokenizer.tar ${AIPERF_CASE_FILE:+case.json} \
   | ssh "${ssh_options[@]}" "$benchmark" "sudo -n tar --no-same-owner -xf - -C '$remote_job'"
 run_started=1
 ssh "${ssh_options[@]}" "$benchmark" \

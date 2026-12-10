@@ -153,6 +153,7 @@ async def collect_evidence(output: Path, experiment: PilotExperiment) -> dict[st
         }
         for url in expected
     }
+    summaries: dict[str, dict[str, Any]] = {}
     raw_paths = await asyncio.to_thread(
         lambda: sorted((output / "aiperf/metrics_raw").glob("*.jsonl"))
     )
@@ -190,6 +191,7 @@ async def collect_evidence(output: Path, experiment: PilotExperiment) -> dict[st
                         for phase, window in windows.items()
                         if window["start_ns"] <= timestamp <= window["end_ns"]
                     ]
+                    batch = []
                     for sample in parsed:
                         uuid = sample["labels"].get("UUID")
                         replica = (
@@ -214,7 +216,45 @@ async def collect_evidence(output: Path, experiment: PilotExperiment) -> dict[st
                         field[metric] = field.get(metric, 0) + (
                             sample["value"] is not None
                         )
-                        await series.write(
+                        value = sample["value"]
+                        if "profiling" in phases and value is not None:
+                            key = orjson.dumps(
+                                [url, sample["metric"], sample["labels"]],
+                                option=orjson.OPT_SORT_KEYS,
+                            ).decode()
+                            summary = summaries.setdefault(
+                                key,
+                                {
+                                    "endpoint_url": url,
+                                    "replica": replica,
+                                    "gpu_uuid": uuid,
+                                    "metric": sample["metric"],
+                                    "labels": sample["labels"],
+                                    "samples": 0,
+                                    "first": value,
+                                    "last": value,
+                                    "min": value,
+                                    "max": value,
+                                    "sum": 0.0,
+                                    "counter_resets": 0,
+                                },
+                            )
+                            if (
+                                sample["metric"].endswith("_total")
+                                and value < summary["last"]
+                            ):
+                                summary["counter_resets"] += 1
+                            summary.update(
+                                samples=summary["samples"] + 1,
+                                last=value,
+                                min=min(summary["min"], value),
+                                max=max(summary["max"], value),
+                                sum=(summary["sum"] + value)
+                                if summary["sum"] is not None
+                                and math.isfinite(summary["sum"] + value)
+                                else None,
+                            )
+                        batch.append(
                             orjson.dumps(
                                 {
                                     **identity,
@@ -229,6 +269,7 @@ async def collect_evidence(output: Path, experiment: PilotExperiment) -> dict[st
                             )
                             + b"\n"
                         )
+                    await series.write(b"".join(batch))
     for url, state in coverage.items():
         timestamps = state.pop("timestamps_ns")
         state["phases"] = {}
@@ -285,5 +326,21 @@ async def collect_evidence(output: Path, experiment: PilotExperiment) -> dict[st
         "clock": "benchmark VM wall clock; scrape completion, not exporter sample time",
         "endpoints": coverage,
     }
+    await write_json(
+        output / "telemetry-summary.json",
+        {
+            **identity,
+            "phase": "profiling",
+            "series": [
+                {
+                    **item,
+                    "sample_mean": item["sum"] / item["samples"]
+                    if item["sum"] is not None
+                    else None,
+                }
+                for item in summaries.values()
+            ],
+        },
+    )
     await write_json(output / "telemetry-coverage.json", result)
     return result

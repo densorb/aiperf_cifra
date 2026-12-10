@@ -216,7 +216,7 @@ def evaluate_records(
         ]
         if len(successes) < 1000
         else [],
-        "scope": "single-turn pilot; no capacity or model-quality claim",
+        "scope": "engineering synthetic load; workload/configuration specific, no task-quality claim",
     }
 
 
@@ -271,7 +271,7 @@ async def evaluate_directory(output: Path) -> dict[str, Any]:
     report = (
         f"# {experiment.name}\n\nRun: {verdict['run_status']}\n\n"
         f"Product SLO: {verdict['product_status']}\n\n"
-        "Single-turn pilot only. This report does not establish real-server capacity.\n\n"
+        "Workload-specific synthetic measurements. Inspect validity, observed token lengths and configured SLOs before comparing runs.\n\n"
         "```json\n"
         + orjson.dumps(verdict, option=orjson.OPT_INDENT_2).decode()
         + "\n```\n"

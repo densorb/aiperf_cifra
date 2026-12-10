@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+include:
+  - project: infra/ci-templates
+    ref: e89450d2a516c0fc62d7a47b42bb3e99bd3c8219
+    file: /templates/deploy-compose.yml
+
+.campaign-case:
+  extends: .ssh-compose-deploy
+  dependencies: []
+  resource_group: aiperf-cifra-vm
+  environment:
+    name: benchmark-real
+  timeout: 30m
+  variables:
+    RUNNER_SCRIPT_TIMEOUT: 24m
+    RUNNER_AFTER_SCRIPT_TIMEOUT: 5m
+  script:
+    - bash deploy/ci/run-campaign-case.sh
+  after_script:
+    - bash deploy/ci/index-campaign-case.sh
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [artifacts/real/]
+
+.campaign-report:
+  extends: .ssh-compose-deploy
+  dependencies: []
+  environment:
+    name: benchmark-real
+  timeout: 10m
+  script:
+    - python3 deploy/ci/campaign-plan.py --restore
+    - bash deploy/ci/report-campaign.sh
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [artifacts/campaign/]

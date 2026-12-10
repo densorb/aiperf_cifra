@@ -11,6 +11,7 @@ from pathlib import Path
 import orjson
 from pydantic import ValidationError
 
+from cifra48.campaign import campaign_case
 from cifra48.evaluation import evaluate_directory
 from cifra48.execution import run_endpoint, run_mock
 from cifra48.planning import prepare_plan
@@ -31,6 +32,8 @@ async def dispatch(args: argparse.Namespace) -> int:
         await prepare_plan(args.experiment, args.output)
         print(f"Plan saved to {args.output}; no inference requests sent")
         return 0
+    if args.command == "campaign-case":
+        return await campaign_case(args.experiment, args.case, args.output)
     if args.command == "run":
         return await run_endpoint(args.experiment, args.output)
     if args.command == "suite-plan":
@@ -57,10 +60,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("schema", help="Print the experiment JSON Schema")
-    for command in ("plan", "mock", "run", "suite-plan"):
+    for command in ("plan", "mock", "run", "suite-plan", "campaign-case"):
         action = sub.add_parser(command)
         action.add_argument("--experiment", type=Path, required=True)
         action.add_argument("--output", type=Path, required=True)
+        if command == "campaign-case":
+            action.add_argument("--case", type=Path, required=True)
         if command == "mock":
             action.add_argument("--error-rate", type=float, default=0)
         if command == "suite-plan":

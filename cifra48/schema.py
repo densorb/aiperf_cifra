@@ -90,7 +90,9 @@ class PilotLoad(AIPerfBaseModel):
         description="Arrival mode."
     )
     concurrency: int = Field(
-        gt=0, le=256, description="Maximum active requests in this pilot."
+        gt=0,
+        le=500,
+        description="Maximum concurrency; DAG fanout can exceed session slots.",
     )
     requests: int = Field(
         gt=0, le=100000, description="Upper bound on profiling requests."
@@ -214,8 +216,24 @@ class PilotTelemetry(AIPerfBaseModel):
         return self
 
 
+class ConversationWorkload(AIPerfBaseModel):
+    """Native DAG conversation topology; real responses feed subsequent turns."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    mode: Literal["linear", "fork", "spawn"] = Field(description="Native DAG topology.")
+    turns: int = Field(
+        default=4, ge=2, le=12, description="Sequential turns per branch."
+    )
+    fanout: int = Field(
+        default=2, ge=1, le=4, description="Children per branching root."
+    )
+    think_time_ms: int = Field(
+        default=100, ge=0, le=60000, description="Delay before a follow-up turn."
+    )
+
+
 class PilotExperiment(AIPerfBaseModel):
-    """Single-turn chat contract shared by offline planning and endpoint execution."""
+    """Chat workload contract shared by offline planning and endpoint execution."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: Literal["cifra48-pilot/v1"] = Field(
@@ -233,6 +251,9 @@ class PilotExperiment(AIPerfBaseModel):
     prompt_output_tokens: list[int] | None = Field(
         default=None,
         description="Optional output caps aligned with prompts, for mixed workloads.",
+    )
+    conversation: ConversationWorkload | None = Field(
+        default=None, description="Optional multi-turn or branching workload."
     )
     model: PilotModel = Field(description="Pinned model and context declarations.")
     route: PilotRoute = Field(description="Entry point under test.")

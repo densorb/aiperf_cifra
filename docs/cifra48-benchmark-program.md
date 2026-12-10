@@ -1216,3 +1216,95 @@ H200, а `DCGM_FI_DEV_XID_ERRORS` отсутствует. Для smoke XID уч�
 к обязательным полям и полноте сбора. Если exporter отдаёт XID, сохраняются
 исходный ответ и временной ряд. По этому стенду пока нельзя делать выводы
 об отсутствии XID-событий из телеметрии AIPerf.
+
+## 17. Суточная нагрузочная программа через pipeline стенда
+
+В `developers/crl-llm-02` запускать **New pipeline → main → mode=aiperf**.
+`aiperf_program=acceptance` выполняет четыре коротких сценария (обычный chat,
+linear, fork, spawn); после их приёмки `aiperf_program=day` запускает программу
+с дедлайном через 24 часа. Оркестрация сохраняет существующую схему
+`stand resource_group → multi-project trigger → dynamic child pipeline → report`.
+Старый тестировщик в этом режиме не вызывается. Новых постоянно работающих
+сервисов для кампании нет. Serving остаётся на проверенном base/4x2.
+
+Перед первым запуском после merge:
+
+1. В AIPerf выполнить `build:pilot → deploy:pilot`, взять **новый** Harbor digest
+   из build/deploy и заменить `AIPERF_RUN_IMAGE` в **testers/aiperf_cifra →
+   Settings → CI/CD → Variables** (Protected, scope `benchmark-real`, expansion off).
+   Digest `de2c21ac…` предшествует этой реализации и для campaign не подходит.
+   `AIPERF_ENDPOINT_API_KEY` остаётся в тех же CI/CD variables.
+2. Проверить, что существующий `REPORTING_GITLAB_TOKEN` стенда имеет `read_api`
+   к `testers/aiperf_cifra`. Он используется прежним GitLab REST-клиентом для
+   скачивания точного downstream report job; значений токена в artifacts нет.
+3. Максимальный job timeout проекта AIPerf и `ssh-deploy` runner должен быть
+   **не меньше 30 минут**, размер artifacts должен вмещать один сжатый case.
+   Повышать job timeout до суток не требуется. Входной bridge ожидает downstream,
+   runner не занят ожиданием всей кампании. Merge и live pipeline выполняет оператор.
+
+Матрица задаётся в `cifra48/experiments/day-campaign.toml`, существующий
+`EngineeringProfile` материализует корпуса через tokenizer модели. Есть входы
+128/512/16k/64k/128k/258048 и выходы 32/256/512/1024/2048/4096, смешанный профиль;
+concurrency 1,4,8,16,32,64,100,128,192,256,384,500. Сначала проходят все основные
+профили на каждой ступени, затем повторы выбранных точек, независимый Poisson
+RPS 1–256 с inflight cap 500, циклы 8→500→8 и последовательные soak chunks.
+Дедлайн включает время очереди CI: case не начинает нагрузку, если нет времени
+на его полный runtime и очистку; оставшиеся строки отмечаются `skipped`.
+Полнота матрицы проверяется по отчёту, выполнение всех soak chunks не обещается.
+
+Многоходовые профили используют штатный `dag_jsonl`: реальные ответы входят
+в историю следующих ходов, FORK наследует историю, SPAWN начинает отдельную
+историю и делает join перед следующим ходом родителя. Четыре хода в ветке,
+два ребёнка, пауза 100 ms. Это аналог агентного трафика, без выполнения внешних
+инструментов и оценки правильности решения задачи. **DAG concurrency означает
+слоты сессий; fanout способен превысить число одновременных HTTP-запросов**,
+например 500 корней с fork 2 дают до 1000 дочерних запросов. Сравнивать с
+single-turn как одну и ту же HTTP concurrency нельзя. До запроса проверяется
+контекст каждого хода с резервом всех предыдущих output caps и chat template.
+
+У каждой точки: 8 warmup-запросов, profiling 180 s (burst 90 s, soak 900 s),
+request cap 100000, request timeout 120 s, grace 120 s, `ignore_eos=true`.
+Это нагрузочные caps; исходные токены/finish reasons нужно сверять с фактом.
+Критерии 99% success, TTFT p95≤10 s и latency p95≤120 s — исследовательские,
+не согласованный продуктовый SLO. Длинные очереди могут приводить к ожидаемым
+HTTP timeout/cancellation; их нельзя трактовать как ошибки GPU без диагностики.
+
+Таймауты вложены: AIPerf wall = duration+grace+180 s (максимум 20 min),
+runner script 24 min, after_script 5 min, job 30 min, lease 35 min. Включены
+graceful stop и независимый after_script stop/release после script timeout.
+Резервация освобождается только после подтверждения остановки **генератора**.
+При недоступном SSH или неясном состоянии lease сохраняется; следующие jobs
+отмечают недоступность и не начинают конкурирующую нагрузку. Упал только SLO,
+HTTP или telemetry — следующие jobs всё равно идут (`allow_failure`, `when: always`).
+При падении самой модели диагностика сохраняется, автоматического restart
+модели нет. Cancel всего pipeline — явная остановка оператором; при потере
+runner/SSH проверить остаточный контейнер/lease перед повторным запуском.
+
+Результаты:
+
+- В каждом case job — `artifacts/real/`: прежние manifests, evaluation,
+  coverage и полные native/raw exports; большие JSONL сохраняются как `.jsonl.gz`
+  без потери строк. Исходные raw hashes сверяются **после распаковки gzip**.
+- `stand-diagnostics.json`: kernel journal за окно case (Xid/NVRM), логи всех
+  четырёх реплик, proxy и exporter, lifecycle/health/OOMKilled/restart counters,
+  GPU UUID/PCI. Недоступная команда содержит returncode/error. Отсутствие поля
+  XID в exporter не означает отсутствие событий; искать их в kernel evidence.
+- `generator-stats.jsonl.gz`: timestamp, Docker CPU/RAM/PIDs/network/block I/O
+  генератора; неудачные samples видны. Выдано 12 CPU/48 GiB на VM 16 CPU/64 GiB.
+- `run/telemetry-summary.json`: profiling min/max/sample mean и first/last по
+  endpoint/UUID/metric/labels, counter resets. Это обзор рядов, не p95 запросов;
+  для token/request counters сравнивать дельты с учётом resets и исходных labels.
+- `campaign:report` и **aiperf_campaign_report в pipeline стенда** —
+  `campaign-report.md/json`, весь каталог шагов, retries, validity/SLO/coverage,
+  ошибки запросов по типу/HTTP code, kernel Xid, OOM и ссылки на полные artifacts
+  каждого job. Неуспешные/пропущенные/отсутствующие точки сохраняются в отчёте.
+  Не усреднять percentiles запросов между разными workload; повторы доступны отдельно.
+
+На benchmark VM полные exports остаются в `/opt/aiperf-cifra/results/<run_id>`,
+компактный индекс — `/opt/aiperf-cifra/campaigns/day-<parent-pipeline-id>`.
+Artifacts кампании хранятся 30 дней. Сжатие и проверка секретов потоковые,
+большие raw-файлы не загружаются целиком в RAM при экспорте. Отчёт и сырьё
+готовы для последующей обработки EvalScope; интеграция EvalScope не включена.
+
+Final report job завершится ошибкой при failed/missing cases или неполном сборе,
+после выполнения всей последовательности; artifacts отчёта публикуются всегда.

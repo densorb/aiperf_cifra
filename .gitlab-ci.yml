@@ -8,6 +8,7 @@ include:
 
 workflow:
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "pipeline" && $CI_COMMIT_REF_PROTECTED == "true" && $AIPERF_CAMPAIGN_PROGRAM =~ /^(acceptance|day)$/'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CI_OPEN_MERGE_REQUESTS'
       when: never
@@ -95,3 +96,26 @@ benchmark:real-smoke:
     - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"'
       when: manual
       allow_failure: false
+
+campaign:plan:
+  extends: .buildkit-client
+  stage: check
+  timeout: 5m
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "pipeline" && $CI_COMMIT_REF_PROTECTED == "true" && $AIPERF_CAMPAIGN_PROGRAM =~ /^(acceptance|day)$/'
+  script:
+    - python3 deploy/ci/campaign-plan.py
+  artifacts:
+    expire_in: 30 days
+    paths: [generated/]
+
+campaign:run:
+  stage: benchmark
+  needs: ["campaign:plan"]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "pipeline" && $CI_COMMIT_REF_PROTECTED == "true" && $AIPERF_CAMPAIGN_PROGRAM =~ /^(acceptance|day)$/'
+  trigger:
+    include:
+      - artifact: generated/campaign-child.yml
+        job: campaign:plan
+    strategy: mirror

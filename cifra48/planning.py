@@ -9,9 +9,11 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import aiofiles
 import orjson
 
 from aiperf.config import load_config_from_mapping
+from cifra48.conversations import conversation_budget, conversation_records
 from cifra48.files import content_hash, read_text, write_json
 from cifra48.schema import PilotExperiment
 
@@ -153,6 +155,14 @@ def compile_config(experiment: PilotExperiment, artifacts: Path) -> dict[str, An
             },
         },
     }
+    if experiment.conversation is not None:
+        config["benchmark"]["dataset"] = {
+            "type": "file",
+            "format": "dag_jsonl",
+            "path": str(artifacts.parent / "conversation.dag.jsonl"),
+        }
+        for phase in phases:
+            phase["sessions"] = load.requests + load.warmup_requests
     endpoint = config["benchmark"]["endpoint"]
     if experiment.telemetry is not None:
         telemetry = experiment.telemetry
@@ -207,7 +217,15 @@ async def save_plan(
     context = check_context(experiment, lengths)
     output = output.resolve()
     config = compile_config(experiment, output / "aiperf")
+    if experiment.conversation is not None:
+        context["conversation"] = conversation_budget(
+            experiment, conversation_records(experiment)
+        )
     await asyncio.to_thread(output.mkdir, parents=True, exist_ok=False)
+    if experiment.conversation is not None:
+        async with aiofiles.open(output / "conversation.dag.jsonl", "wb") as dataset:
+            for record in conversation_records(experiment):
+                await dataset.write(orjson.dumps(record) + b"\n")
     await write_json(output / "experiment.json", experiment.model_dump(mode="json"))
     await write_json(output / "aiperf-config.json", config)
     await write_json(
@@ -220,6 +238,9 @@ async def save_plan(
             ),
             "experiment_hash": content_hash(experiment.model_dump(mode="json")),
             "dataset_hash": content_hash(experiment.prompts),
+            "conversation_dataset_hash": content_hash(conversation_records(experiment))
+            if experiment.conversation is not None
+            else None,
             "aiperf_config_hash": content_hash(config),
             "route": experiment.route.kind,
             "model_revision": experiment.model.revision,
@@ -241,4 +262,14 @@ async def read_plan(output: Path) -> tuple[PilotExperiment, dict[str, Any]]:
         "aiperf_config_hash"
     ] != content_hash(config):
         raise ValueError("Experiment or AIPerf configuration changed after planning")
+    if manifest.get("conversation_dataset_hash") is not None:
+        records = [
+            orjson.loads(line)
+            for line in (
+                await read_text(output / "conversation.dag.jsonl")
+            ).splitlines()
+            if line.strip()
+        ]
+        if content_hash(records) != manifest["conversation_dataset_hash"]:
+            raise ValueError("Conversation dataset changed after planning")
     return PilotExperiment.model_validate(data), config

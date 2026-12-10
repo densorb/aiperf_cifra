@@ -16,6 +16,7 @@ trap show_failure_logs EXIT
 export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
 python -m pytest -p pytest_asyncio.plugin cifra48/tests -q
 python -m cifra48 mock --experiment cifra48/experiments/mock-smoke.toml --output "$output/success"
+python -m cifra48 mock --experiment cifra48/experiments/mock-agent.toml --output "$output/agents"
 set +e
 python -m cifra48 mock --experiment cifra48/experiments/mock-smoke.toml --output "$output/errors" --error-rate 100
 result=$?

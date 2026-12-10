@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import fcntl
 import grp
+import gzip
 import hashlib
 import json
 import os
@@ -18,6 +19,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path("/opt/aiperf-cifra")
@@ -105,16 +108,131 @@ def api_key(job: Path) -> str:
     return match[1]
 
 
+def contains_secret(path: Path, key: bytes) -> bool:
+    """Scan large raw exports in bounded memory, including compressed streams."""
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as source:
+        tail = b""
+        while chunk := source.read(1024 * 1024):
+            block = tail + chunk
+            if key in block:
+                return True
+            tail = block[-max(len(key) - 1, 1) :]
+    return False
+
+
+def compress_evidence(output: Path) -> None:
+    """Retain every byte of large time series while reducing artifact disk usage."""
+    for path in output.rglob("*.jsonl"):
+        target = path.with_suffix(path.suffix + ".gz")
+        temporary = target.with_suffix(".pending")
+        with (
+            path.open("rb") as source,
+            gzip.open(temporary, "wb", compresslevel=3) as destination,
+        ):
+            shutil.copyfileobj(source, destination, length=1024 * 1024)
+        temporary.rename(target)
+        path.unlink()
+
+
+def case_index(args: argparse.Namespace) -> None:
+    """Save compact evidence separately so a failed artifact upload cannot erase a case."""
+    if (
+        not re.fullmatch(r"day-[0-9]+", args.campaign)
+        or not 1 <= args.case_index <= 1000
+    ):
+        raise RuntimeError("Invalid campaign identity")
+    output = ROOT / "results" / args.run_id
+    directory = ROOT / "campaigns" / args.campaign
+    directory.mkdir(parents=True, exist_ok=True)
+    summary = {
+        "campaign_id": args.campaign,
+        "case_index": args.case_index,
+        "run_id": args.run_id,
+        "job_status": args.job_status,
+        "job_url": args.job_url,
+        "evidence": {},
+    }
+    for relative in (
+        "host-execution.json",
+        "ci-validation.json",
+        "stand-before.json",
+        "stand-after.json",
+        "run/campaign-case.json",
+        "run/evaluation.json",
+        "run/execution.json",
+        "run/telemetry-coverage.json",
+        "run/telemetry-summary.json",
+    ):
+        path = output / relative
+        if path.is_file():
+            try:
+                summary["evidence"][relative] = json.loads(path.read_text())
+            except (OSError, ValueError):
+                summary["evidence"][relative] = {
+                    "error": "evidence unreadable or incomplete"
+                }
+    records = output / "run/aiperf/profile_export.jsonl.gz"
+    counts: dict[str, int] = {}
+    if records.is_file():
+        with gzip.open(records, "rb") as source:
+            for line in source:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    counts["malformed-record"] = counts.get("malformed-record", 0) + 1
+                    continue
+                if record.get("metadata", {}).get("benchmark_phase") != "profiling":
+                    continue
+                error = record.get("error")
+                if error:
+                    signature = json.dumps(
+                        {
+                            key: error.get(key)
+                            for key in ("code", "type", "cause_chain")
+                        },
+                        sort_keys=True,
+                    )
+                    counts[signature] = counts.get(signature, 0) + 1
+                elif record.get("metadata", {}).get("was_cancelled"):
+                    counts["cancelled"] = counts.get("cancelled", 0) + 1
+    summary["request_error_counts"] = counts
+    (directory / (args.run_id + ".json")).write_text(
+        json.dumps(summary, allow_nan=False) + "\n"
+    )
+    print(json.dumps(summary, allow_nan=False))
+
+
 def export(run_id: str, job: Path) -> None:
     output = ROOT / "results" / run_id
     key = api_key(job).encode()
     if not output.is_dir():
         raise RuntimeError("No benchmark evidence directory exists")
+    if any(path.is_symlink() for path in output.rglob("*")):
+        raise RuntimeError("Unsafe symlink in evidence; nothing exported")
+    compress_evidence(output)
     for path in output.rglob("*"):
-        if path.is_symlink() or path.is_file() and key in path.read_bytes():
+        if path.is_symlink() or path.is_file() and contains_secret(path, key):
             raise RuntimeError("Unsafe evidence blocked; nothing exported")
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as archive:
         archive.add(output, arcname=".")
+
+
+def sample_generator(name: str, output: Path, finished: threading.Event) -> None:
+    """Record client CPU, RSS, PIDs and network counters independently of request results."""
+    with (output / "generator-stats.jsonl").open("w") as destination:
+        while not finished.is_set():
+            result = docker("stats", "--no-stream", "--format", "{{json .}}", name)
+            row = {
+                "timestamp": datetime.now(UTC).isoformat(),
+                "returncode": result.returncode,
+                "sample": None,
+            }
+            if result.returncode == 0 and result.stdout.strip():
+                row["sample"] = json.loads(result.stdout)
+            destination.write(json.dumps(row) + "\n")
+            destination.flush()
+            finished.wait(5)
 
 
 def execute(args: argparse.Namespace, job: Path) -> int:
@@ -148,6 +266,9 @@ def execute(args: argparse.Namespace, job: Path) -> int:
         )
         experiment = job / "experiment.toml"
         experiment.chmod(0o644)
+        case_file = job / "case.json"
+        if case_file.is_file():
+            case_file.chmod(0o644)
         command = [
             "docker",
             "run",
@@ -176,8 +297,14 @@ def execute(args: argparse.Namespace, job: Path) -> int:
             str(experiment) + ":/experiment.toml:ro",
             "--volume",
             str(output) + ":/results",
+            *(
+                ["--volume", str(case_file) + ":/case.json:ro"]
+                if case_file.is_file()
+                else []
+            ),
             args.image,
-            "run",
+            "campaign-case" if case_file.is_file() else "run",
+            *(["--case", "/case.json"] if case_file.is_file() else []),
             "--experiment",
             "/experiment.toml",
             "--output",
@@ -186,11 +313,20 @@ def execute(args: argparse.Namespace, job: Path) -> int:
         process = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
+        finished = threading.Event()
+        monitor = threading.Thread(
+            target=sample_generator,
+            args=(CONTAINER_PREFIX + args.run_id, output, finished),
+            daemon=True,
+        )
+        monitor.start()
         with (output / "host-run.log").open("w") as log:
             for line in process.stdout:
                 log.write(line.replace(key, "<redacted>"))
                 log.flush()
         code = process.wait()
+        finished.set()
+        monitor.join(timeout=35)
         (output / "host-execution.json").write_text(
             json.dumps(
                 {
@@ -219,6 +355,9 @@ def operate(args: argparse.Namespace) -> int:
     if not re.fullmatch(r"real-[0-9]+-[0-9]+", args.run_id):
         raise RuntimeError("Invalid CI run ID")
     job = ROOT / "jobs" / args.run_id
+    if args.operation == "index":
+        case_index(args)
+        return 0
     if args.operation == "stop":
         stop(args.run_id)
         return 0
@@ -232,8 +371,14 @@ def operate(args: argparse.Namespace) -> int:
 
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("run", "stop", "export"))
+    parser.add_argument("operation", choices=("run", "stop", "export", "index"))
     parser.add_argument("run_id")
+    parser.add_argument("--campaign", default="")
+    parser.add_argument("--case-index", type=int, default=0)
+    parser.add_argument(
+        "--job-status", choices=("success", "failed", "canceled"), default="failed"
+    )
+    parser.add_argument("--job-url", default="")
     parser.add_argument("--image", default="")
     parser.add_argument("--commit", default="")
     return await asyncio.to_thread(operate, parser.parse_args())

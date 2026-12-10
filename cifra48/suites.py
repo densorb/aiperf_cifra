@@ -83,7 +83,7 @@ class LoadSuite(AIPerfBaseModel):
         default="poisson", description="Arrival distribution for RPS points."
     )
     rate_concurrency: int = Field(
-        default=64, gt=0, le=256, description="Explicit inflight cap for RPS runs."
+        default=64, gt=0, le=500, description="Explicit inflight cap for RPS runs."
     )
     profiles: list[EngineeringProfile] = Field(
         min_length=1, description="Token-shaped synthetic workloads."
@@ -94,7 +94,7 @@ class LoadSuite(AIPerfBaseModel):
         """Reject duplicate points and mixtures whose ratios cannot be represented exactly."""
         if not self.concurrency and not self.rates:
             raise ValueError("Suite requires concurrency or RPS points")
-        if any(not 0 < value <= 256 for value in self.concurrency) or any(
+        if any(not 0 < value <= 500 for value in self.concurrency) or any(
             value <= 0 for value in self.rates
         ):
             raise ValueError("Suite load points are out of range")

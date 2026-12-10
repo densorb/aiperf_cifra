@@ -38,7 +38,8 @@ if args[2]=='tar':
 assert args[2:4]==['python3','-']
 ast.parse(sys.stdin.read())
 operation=args[4];event(operation)
-if operation=='tokenizer': sys.stdout.buffer.write(b'fake-public-tokenizer')
+if operation=='--since': print(json.dumps({'kernel': {'returncode': 0}}))
+elif operation=='tokenizer': sys.stdout.buffer.write(b'fake-public-tokenizer')
 elif operation=='acquire': print(json.dumps(metadata))
 elif operation=='release': print(json.dumps(dict(metadata,lease_released=True)))
 elif operation=='run': raise SystemExit(1 if mode=='run-fail' else 0)
@@ -114,11 +115,14 @@ async def test_real_wrapper_cleanup_preserves_evidence_and_reservation_safety(
     result, calls, verdict = await asyncio.to_thread(scenario, tmp_path, mode)
     assert result.returncode == (0 if mode == "success" else 1), result.stderr
     assert calls.index("stop") > calls.index("run")
-    assert "export" in calls and "delete-key" in calls
+    assert calls.index("--since") > calls.index("stop")
+    assert "delete-key" in calls
     if mode == "stop-fail":
         assert "release" not in calls
+        assert "export" not in calls
         assert verdict["run_status"] == "invalid"
     else:
+        assert "export" in calls
         assert calls.index("release") > calls.index("stop")
         assert verdict["run_status"] == "valid"
 

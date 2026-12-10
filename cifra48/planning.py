@@ -218,8 +218,8 @@ async def save_plan(
     output = output.resolve()
     config = compile_config(experiment, output / "aiperf")
     if experiment.conversation is not None:
-        context["conversation"] = conversation_budget(
-            experiment, conversation_records(experiment)
+        context["conversation"] = await asyncio.to_thread(
+            conversation_budget, experiment, conversation_records(experiment)
         )
     await asyncio.to_thread(output.mkdir, parents=True, exist_ok=False)
     if experiment.conversation is not None:

@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from pytest import param
 
 from cifra48.conversations import conversation_budget, conversation_records
 from cifra48.planning import compile_config, load_experiment
@@ -119,3 +120,104 @@ def test_report_keeps_failed_skipped_and_missing_points() -> None:
         "missing",
     ]
     assert summary["runs"][0]["kernel_evidence"] == "unavailable"
+
+
+def test_resume_keeps_completed_failures_and_only_schedules_unfinished_cases() -> None:
+    planner = load_script("campaign-plan")
+    cases = [{"index": i} for i in range(1, 5)]
+    previous = {
+        "campaign_id": "day-12",
+        "program": "day",
+        "pipeline_id": 12,
+        "cases": cases,
+        "deadline": "expired",
+    }
+    cursor = {
+        "schema_version": "cifra48-campaign-checkpoint/v1",
+        "plan": previous,
+        "case_statuses": {
+            "1": "succeeded",
+            "2": "failed",
+            "3": "skipped",
+            "4": "missing",
+        },
+        "image_reference": "pinned-image",
+        "serving_fingerprint": "pinned-serving",
+    }
+    current = {
+        **previous,
+        "campaign_id": "day-20",
+        "pipeline_id": 20,
+        "deadline": "new",
+    }
+    resumed = planner.resume_plan(current, cursor, "pinned-image", "pinned-serving")
+    assert resumed["campaign_id"] == "day-12"
+    assert resumed["deadline"] == "new" and resumed["pipeline_id"] == 20
+    assert resumed["cases"] == cases and resumed["selected_cases"] == [3, 4]
+    assert resumed["resume_history"] == [12]
+    pipeline = json.loads(planner.render(resumed))
+    assert "case-0001" not in pipeline and "case-0002" not in pipeline
+    assert "case-0003" in pipeline and "case-0004" in pipeline
+    assert "campaign:report" in pipeline
+    for image, fingerprint, plan in (
+        ("other-image", "pinned-serving", current),
+        ("pinned-image", "other-serving", current),
+        ("pinned-image", "pinned-serving", {**current, "cases": [{"index": 1}]}),
+    ):
+        with pytest.raises(ValueError, match="identity changed"):
+            planner.resume_plan(plan, cursor, image, fingerprint)
+    cursor["case_statuses"] = dict.fromkeys(("1", "2", "3", "4"), "failed")
+    finished = planner.resume_plan(current, cursor, "pinned-image", "pinned-serving")
+    assert json.loads(planner.render(finished))["stages"] == ["report"]
+
+
+@pytest.mark.parametrize(
+    ("collection_status", "returncode"),
+    [param("complete", 0, id="case-findings"), param("partial", 1, id="collection-error")],
+)  # fmt: skip
+def test_report_generation_succeeds_with_findings_and_retains_all_case_statuses(
+    tmp_path: Path, collection_status: str, returncode: int
+) -> None:
+    reporter = load_script("campaign-report")
+    case = {
+        "index": 1,
+        "group": "matrix",
+        "profile": {"name": "chat"},
+        "concurrency": 1,
+        "rate": None,
+    }
+    plan = {
+        "campaign_id": "day-12",
+        "deadline": "deadline",
+        "pipeline_id": 12,
+        "program": "day",
+        "cases": [{**case, "index": i} for i in range(1, 5)],
+    }
+    (tmp_path / "campaign-plan.json").write_text(json.dumps(plan))
+    (tmp_path / "cases").mkdir()
+    for index, evidence in (
+        (1, {"run/evaluation.json": {"run_status": "valid", "product_status": "pass"}}),
+        (2, {"run/evaluation.json": {"run_status": "valid", "product_status": "fail"}}),
+        (3, {"case.json": {"skip_reason": "deadline"}}),
+    ):
+        evidence["ci-validation.json"] = {"run_status": "valid"}
+        row = {
+            "campaign_id": "day-12",
+            "case_index": index,
+            "run_id": f"real-1-{index}",
+            "job_status": "success",
+            "job_url": f"https://gitlab.cifra48.ru/job/{index}",
+            "evidence": evidence,
+        }
+        (tmp_path / "cases" / f"{index}.json").write_text(json.dumps(row))
+    assert reporter.report(tmp_path, collection_status) == returncode
+    result = json.loads((tmp_path / "campaign-report.json").read_text())
+    assert result["campaign_status"] == "completed_with_findings"
+    assert result["counts"] == dict.fromkeys(
+        ("succeeded", "failed", "skipped", "missing"), 1
+    )
+    assert "completed_with_findings" in (tmp_path / "campaign-report.md").read_text()
+    cursor = tmp_path / "campaign-checkpoint.json"
+    assert cursor.is_file() == (collection_status == "complete")
+    if cursor.is_file():
+        assert json.loads(cursor.read_text())["case_statuses"]["2"] == "failed"

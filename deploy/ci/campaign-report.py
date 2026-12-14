@@ -52,6 +52,7 @@ def summarize(plan: dict[str, Any], summaries: list[dict[str, Any]]) -> dict[str
                     if latest["job_status"] == "success"
                     and validation.get("run_status") == "valid"
                     and evaluation.get("run_status") == "valid"
+                    and evaluation.get("product_status") == "pass"
                     else "failed"
                 )
                 row["issues"] = [
@@ -101,6 +102,28 @@ def summarize(plan: dict[str, Any], summaries: list[dict[str, Any]]) -> dict[str
     }
 
 
+def checkpoint(plan: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """Save a compact resume cursor; raw attempts remain in the original campaign index."""
+    images = set()
+    fingerprints = set()
+    for row in result["runs"]:
+        for attempt in row.get("attempts", []):
+            evidence = attempt["evidence"]
+            if image := evidence.get("run/execution.json", {}).get("image_reference"):
+                images.add(image)
+            if fingerprint := evidence.get("stand-before.json", {}).get("fingerprint"):
+                fingerprints.add(fingerprint)
+    return {
+        "schema_version": "cifra48-campaign-checkpoint/v1",
+        "plan": plan,
+        "case_statuses": {str(row["index"]): row["status"] for row in result["runs"]},
+        "image_reference": next(iter(images)) if len(images) == 1 else None,
+        "serving_fingerprint": next(iter(fingerprints))
+        if len(fingerprints) == 1
+        else None,
+    }
+
+
 def report(root: Path, collection_status: str) -> int:
     plan = json.loads((root / "campaign-plan.json").read_text())
     summaries = []
@@ -115,6 +138,12 @@ def report(root: Path, collection_status: str) -> int:
     result = summarize(plan, summaries)
     result["collection_status"] = collection_status
     result["collection_issues"] = collection_issues
+    result["campaign_status"] = (
+        "passed"
+        if result["counts"]["succeeded"] == len(plan["cases"])
+        and collection_status == "complete"
+        else "completed_with_findings"
+    )
     (root / "campaign-report.json").write_text(
         json.dumps(result, indent=2, allow_nan=False) + "\n"
     )
@@ -124,6 +153,10 @@ def report(root: Path, collection_status: str) -> int:
         result["scope"],
         "",
         f"Campaign: {result['campaign_id']}. Deadline: {result['deadline']}. Collection: {collection_status}.",
+        "",
+        f"Outcome: **{result['campaign_status']}**. "
+        + "; ".join(f"{name}: {count}" for name, count in result["counts"].items())
+        + ". Successful report generation does not mean every load point passed.",
         "",
         "| Case | Group | Profile | Concurrency | RPS target | Status | Validity / SLO | Telemetry | TTFT p95 ms | E2E p95 ms | RPS | Output tok/s | Artifacts |",
         "|---|---|---|---:|---:|---|---|---|---:|---:|---:|---:|---|",
@@ -156,14 +189,12 @@ def report(root: Path, collection_status: str) -> int:
         "",
     ]
     (root / "campaign-report.md").write_text("\n".join(lines))
-    print(json.dumps(result["counts"]))
-    return int(
-        bool(
-            result["counts"]["failed"]
-            or result["counts"]["missing"]
-            or collection_status != "complete"
+    if collection_status == "complete":
+        (root / "campaign-checkpoint.json").write_text(
+            json.dumps(checkpoint(plan, result), indent=2, allow_nan=False) + "\n"
         )
-    )
+    print(json.dumps(result["counts"]))
+    return int(collection_status != "complete")
 
 
 async def main() -> None:

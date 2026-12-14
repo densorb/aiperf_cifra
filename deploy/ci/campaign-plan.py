@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -85,18 +86,26 @@ def build_cases(config: dict[str, Any], program: str) -> list[dict[str, Any]]:
 
 def render(plan: dict[str, Any]) -> str:
     """Stages serialize jobs without success dependencies; failures remain visible."""
+    selected = set(
+        plan.get("selected_cases", [case["index"] for case in plan["cases"]])
+    )
+    cases = [case for case in plan["cases"] if case["index"] in selected]
     pipeline: dict[str, Any] = {
         "include": [{"local": "deploy/ci/campaign.gitlab-ci.yml"}],
         "workflow": {"rules": [{"when": "always"}]},
-        "stages": [*[f"case-{case['index']:04d}" for case in plan["cases"]], "report"],
+        "stages": [*[f"case-{case['index']:04d}" for case in cases], "report"],
         "variables": {
             "AIPERF_CAMPAIGN_ID": plan["campaign_id"],
             "AIPERF_CAMPAIGN_DEADLINE": plan["deadline"],
             "AIPERF_CAMPAIGN_PROGRAM": plan["program"],
             "AIPERF_CAMPAIGN_PARENT": str(plan["pipeline_id"]),
+            "AIPERF_CAMPAIGN_SELECTED_CASES": json.dumps(sorted(selected)),
+            "AIPERF_CAMPAIGN_RESUME_HISTORY": json.dumps(
+                plan.get("resume_history", [])
+            ),
         },
     }
-    for case in plan["cases"]:
+    for case in cases:
         name = f"case-{case['index']:04d}"
         pipeline[name] = {
             "extends": ".campaign-case",
@@ -113,6 +122,42 @@ def render(plan: dict[str, Any]) -> str:
     return json.dumps(pipeline, indent=2) + "\n"
 
 
+def resume_plan(
+    plan: dict[str, Any], checkpoint: dict[str, Any], image: str, fingerprint: str
+) -> dict[str, Any]:
+    """Continue only missing/skipped cases from the same immutable workload and runtime."""
+    previous = checkpoint["plan"]
+    if (
+        checkpoint["schema_version"] != "cifra48-campaign-checkpoint/v1"
+        or not re.fullmatch(r"day-[0-9]+", previous["campaign_id"])
+        or previous["program"] != plan["program"]
+        or previous["cases"] != plan["cases"]
+        or not image
+        or checkpoint.get("image_reference") != image
+        or checkpoint.get("serving_fingerprint") != fingerprint
+    ):
+        raise ValueError("Resume workload, program, image or serving identity changed")
+    statuses = checkpoint["case_statuses"]
+    if set(statuses) != {str(case["index"]) for case in plan["cases"]} or any(
+        status not in {"succeeded", "failed", "skipped", "missing"}
+        for status in statuses.values()
+    ):
+        raise ValueError("Resume checkpoint has incomplete or unknown case statuses")
+    return {
+        **plan,
+        "campaign_id": previous["campaign_id"],
+        "selected_cases": [
+            case["index"]
+            for case in plan["cases"]
+            if statuses[str(case["index"])] in {"skipped", "missing"}
+        ],
+        "resume_history": [
+            *previous.get("resume_history", []),
+            previous["pipeline_id"],
+        ],
+    }
+
+
 def generate() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -121,6 +166,7 @@ def generate() -> None:
         default=os.environ.get("AIPERF_CAMPAIGN_PROGRAM", "acceptance"),
     )
     parser.add_argument("--restore", action="store_true")
+    parser.add_argument("--resume-file", type=Path)
     parser.add_argument("--output", type=Path, default=Path("generated"))
     args = parser.parse_args()
     config = tomllib.loads(Path("cifra48/experiments/day-campaign.toml").read_text())
@@ -140,12 +186,27 @@ def generate() -> None:
             campaign_id=os.environ["AIPERF_CAMPAIGN_ID"],
             deadline=os.environ["AIPERF_CAMPAIGN_DEADLINE"],
             pipeline_id=int(os.environ["AIPERF_CAMPAIGN_PARENT"]),
+            selected_cases=json.loads(os.environ["AIPERF_CAMPAIGN_SELECTED_CASES"]),
+            resume_history=json.loads(os.environ["AIPERF_CAMPAIGN_RESUME_HISTORY"]),
+        )
+    elif args.resume_file:
+        base = tomllib.loads(
+            Path(
+                "cifra48/experiments/qwen38-flash-next-base-4x2-smoke.toml"
+            ).read_text()
+        )
+        plan = resume_plan(
+            plan,
+            json.loads(args.resume_file.read_text()),
+            os.environ.get("AIPERF_RUN_IMAGE", ""),
+            base["resources"]["configuration_revision"],
         )
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "campaign-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     (args.output / "campaign-child.yml").write_text(render(plan))
     print(
-        f"{plan['campaign_id']}: {len(plan['cases'])} cases; deadline {plan['deadline']}"
+        f"{plan['campaign_id']}: {len(plan.get('selected_cases', plan['cases']))} scheduled / "
+        f"{len(plan['cases'])} total cases; deadline {plan['deadline']}"
     )
 
 

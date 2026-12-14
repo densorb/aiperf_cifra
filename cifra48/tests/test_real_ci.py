@@ -14,6 +14,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
+from pytest import param
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,6 +30,8 @@ def event(name):
  with open(os.environ['FAKE_LOG'],'a') as output:output.write(name+'\\n')
 if args[2]=='install': event('install'); raise SystemExit(0)
 if args[2]=='rm': event('delete-key'); raise SystemExit(0)
+if args[2]=='tee':
+ event('index-upload');json.loads(sys.stdin.read());raise SystemExit(0)
 if args[2]=='tar':
  event('upload')
  with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as archive:
@@ -44,6 +47,9 @@ elif operation=='acquire': print(json.dumps(metadata))
 elif operation=='release': print(json.dumps(dict(metadata,lease_released=True)))
 elif operation=='run': raise SystemExit(1 if mode=='run-fail' else 0)
 elif operation=='stop': raise SystemExit(1 if mode=='stop-fail' else 0)
+elif operation=='index':
+ assert args[args.index('--job-status')+1]==os.environ['EXPECTED_INDEX_STATUS']
+ print(json.dumps({'evidence':{}}))
 elif operation=='export':
  data=json.dumps({'run_status':'valid','product_status':'fail' if mode=='run-fail' else 'pass'}).encode()
  with tarfile.open(fileobj=sys.stdout.buffer,mode='w|gz') as archive:
@@ -104,6 +110,9 @@ def scenario(
         if path.is_file():
             assert env["AIPERF_ENDPOINT_API_KEY"].encode() not in path.read_bytes()
     assert env["AIPERF_ENDPOINT_API_KEY"] not in result.stdout + result.stderr
+    assert "stage=execute-aiperf-and-build-results" in result.stdout
+    assert "stage=validate-evidence" in result.stdout
+    assert "stage=finished-exit-" in result.stdout
     return result, calls, verdict
 
 
@@ -147,6 +156,56 @@ def tokenizer_contract(tmp_path: Path) -> None:
 async def test_tokenizer_archive_cannot_escape_cache(tmp_path: Path) -> None:
     """A malformed public asset bundle cannot write outside its staging directory."""
     await asyncio.to_thread(tokenizer_contract, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("runner_status", "indexed_status"),
+    [param("running", "failed", id="interrupted-status"), param("success", "success", id="completed")],
+)  # fmt: skip
+async def test_case_index_survives_nonterminal_runner_status(
+    tmp_path: Path, runner_status: str, indexed_status: str
+) -> None:
+    """A timeout must not lose the case index because runner status is still running."""
+
+    def run() -> None:
+        checkout = tmp_path / "checkout"
+        shutil.copytree(ROOT / "deploy/ci", checkout / "deploy/ci")
+        (checkout / "artifacts/real").mkdir(parents=True)
+        binaries = tmp_path / "bin"
+        binaries.mkdir()
+        ssh = binaries / "ssh"
+        ssh.write_text(FAKE_SSH)
+        ssh.chmod(0o700)
+        calls = tmp_path / "calls"
+        env = dict(
+            os.environ,
+            PATH=str(binaries) + os.pathsep + os.environ["PATH"],
+            CI_PIPELINE_ID="123",
+            CI_JOB_ID="456",
+            CI_JOB_STATUS=runner_status,
+            CI_JOB_URL="https://gitlab.cifra48.ru/testers/aiperf_cifra/-/jobs/456",
+            AIPERF_CAMPAIGN_ID="day-12",
+            AIPERF_CASE_JSON='{"index":204}',
+            EXPECTED_INDEX_STATUS=indexed_status,
+            FAKE_LOG=str(calls),
+            FAKE_MODE="success",
+        )
+        result = subprocess.run(
+            ["bash", "deploy/ci/index-campaign-case.sh"],
+            cwd=checkout,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert result.returncode == 0, result.stderr
+        assert calls.read_text().splitlines() == ["index", "index-upload"]
+        assert f"status={indexed_status}" in result.stdout
+        assert json.loads(
+            (checkout / "artifacts/real/case-summary.json").read_text()
+        ) == {"evidence": {}}
+
+    await asyncio.to_thread(run)
 
 
 @pytest.mark.parametrize(

@@ -251,7 +251,7 @@ def operate(args: argparse.Namespace) -> None:
                 SimpleNamespace(
                     owner=args.run_id,
                     reason="AIPerf fixed base/4x2 smoke",
-                    expires_at=(datetime.now(UTC) + timedelta(minutes=35)).strftime(
+                    expires_at=(datetime.now(UTC) + timedelta(minutes=65)).strftime(
                         "%Y-%m-%dT%H:%M:%SZ"
                     ),
                     expect_fingerprint=FINGERPRINT,

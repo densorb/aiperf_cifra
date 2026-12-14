@@ -10,9 +10,9 @@ include:
   resource_group: aiperf-cifra-vm
   environment:
     name: benchmark-real
-  timeout: 30m
+  timeout: 1h
   variables:
-    RUNNER_SCRIPT_TIMEOUT: 24m
+    RUNNER_SCRIPT_TIMEOUT: 50m
     RUNNER_AFTER_SCRIPT_TIMEOUT: 5m
   script:
     - bash deploy/ci/run-campaign-case.sh

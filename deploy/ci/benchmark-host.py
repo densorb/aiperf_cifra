@@ -22,10 +22,20 @@ import tempfile
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
 
 ROOT = Path("/opt/aiperf-cifra")
 REVISION = "236dfdf285828023ca3bcd3f37366c58a3469b13"
 CONTAINER_PREFIX = "aiperf-"
+
+
+def progress(message: str) -> None:
+    """Keep stdout machine-readable for JSON and tar streams."""
+    print(
+        f"[{datetime.now(UTC).isoformat(timespec='seconds')}] benchmark-host {message}",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def docker(*args: str) -> subprocess.CompletedProcess[str]:
@@ -124,6 +134,7 @@ def contains_secret(path: Path, key: bytes) -> bool:
 def compress_evidence(output: Path) -> None:
     """Retain every byte of large time series while reducing artifact disk usage."""
     for path in output.rglob("*.jsonl"):
+        progress(f"compressing {path.relative_to(output)} bytes={path.stat().st_size}")
         target = path.with_suffix(path.suffix + ".gz")
         temporary = target.with_suffix(".pending")
         with (
@@ -133,6 +144,9 @@ def compress_evidence(output: Path) -> None:
             shutil.copyfileobj(source, destination, length=1024 * 1024)
         temporary.rename(target)
         path.unlink()
+        progress(
+            f"compressed {target.relative_to(output)} bytes={target.stat().st_size}"
+        )
 
 
 def case_index(args: argparse.Namespace) -> None:
@@ -204,6 +218,7 @@ def case_index(args: argparse.Namespace) -> None:
 
 
 def export(run_id: str, job: Path) -> None:
+    progress(f"export-start run_id={run_id}")
     output = ROOT / "results" / run_id
     key = api_key(job).encode()
     if not output.is_dir():
@@ -212,14 +227,19 @@ def export(run_id: str, job: Path) -> None:
         raise RuntimeError("Unsafe symlink in evidence; nothing exported")
     compress_evidence(output)
     for path in output.rglob("*"):
+        if path.is_file():
+            progress(f"checking-private-data {path.relative_to(output)}")
         if path.is_symlink() or path.is_file() and contains_secret(path, key):
             raise RuntimeError("Unsafe evidence blocked; nothing exported")
+    progress(f"streaming-artifact-archive run_id={run_id}")
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as archive:
         archive.add(output, arcname=".")
+    progress(f"export-complete run_id={run_id}")
 
 
 def sample_generator(name: str, output: Path, finished: threading.Event) -> None:
     """Record client CPU, RSS, PIDs and network counters independently of request results."""
+    next_progress = monotonic()
     with (output / "generator-stats.jsonl").open("w") as destination:
         while not finished.is_set():
             result = docker("stats", "--no-stream", "--format", "{{json .}}", name)
@@ -232,6 +252,14 @@ def sample_generator(name: str, output: Path, finished: threading.Event) -> None
                 row["sample"] = json.loads(result.stdout)
             destination.write(json.dumps(row) + "\n")
             destination.flush()
+            if monotonic() >= next_progress:
+                sample = row["sample"] or {}
+                progress(
+                    f"container={name} CPU={sample.get('CPUPerc', 'unavailable')} "
+                    f"memory={sample.get('MemUsage', 'unavailable')} "
+                    f"PIDs={sample.get('PIDs', 'unavailable')}"
+                )
+                next_progress = monotonic() + 60
             finished.wait(5)
 
 
@@ -310,6 +338,7 @@ def execute(args: argparse.Namespace, job: Path) -> int:
             "--output",
             "/results/run",
         ]
+        progress(f"starting-generator run_id={args.run_id}")
         process = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
@@ -325,6 +354,7 @@ def execute(args: argparse.Namespace, job: Path) -> int:
                 log.write(line.replace(key, "<redacted>"))
                 log.flush()
         code = process.wait()
+        progress(f"generator-finished run_id={args.run_id} exit={code}")
         finished.set()
         monitor.join(timeout=35)
         (output / "host-execution.json").write_text(

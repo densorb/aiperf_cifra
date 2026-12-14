@@ -1237,8 +1237,9 @@ linear, fork, spawn); после их приёмки `aiperf_program=day` зап
 2. Проверить, что существующий `REPORTING_GITLAB_TOKEN` стенда имеет `read_api`
    к `testers/aiperf_cifra`. Он используется прежним GitLab REST-клиентом для
    скачивания точного downstream report job; значений токена в artifacts нет.
-3. Максимальный job timeout проекта AIPerf и `ssh-deploy` runner должен быть
-   **не меньше 30 минут**, размер artifacts должен вмещать один сжатый case.
+3. Максимальный timeout `ssh-deploy` runner должен допускать job **на час**;
+   `.campaign-case` явно задаёт `timeout: 1h`, перекрывая project default.
+   Размер artifacts должен вмещать один сжатый case.
    Повышать job timeout до суток не требуется. Входной bridge ожидает downstream,
    runner не занят ожиданием всей кампании. Merge и live pipeline выполняет оператор.
 
@@ -1270,7 +1271,10 @@ request cap 100000, request timeout 120 s, grace 120 s, `ignore_eos=true`.
 HTTP timeout/cancellation; их нельзя трактовать как ошибки GPU без диагностики.
 
 Таймауты вложены: AIPerf wall = duration+grace+180 s (максимум 20 min),
-runner script 24 min, after_script 5 min, job 30 min, lease 35 min. Включены
+runner script 50 min, after_script 5 min, job 60 min, lease 65 min. Ещё 5 минут
+общего job остаются на служебные операции и upload artifacts. AIPerf wall относится
+к исполнению нагрузки; последующая обработка telemetry и экспорт тоже входят в
+бюджет runner script. Эти изменения применяются к новым pipeline. Включены
 graceful stop и независимый after_script stop/release после script timeout.
 Резервация освобождается только после подтверждения остановки **генератора**.
 При недоступном SSH или неясном состоянии lease сохраняется; следующие jobs
@@ -1279,6 +1283,21 @@ HTTP или telemetry — следующие jobs всё равно идут (`a
 При падении самой модели диагностика сохраняется, автоматического restart
 модели нет. Cancel всего pipeline — явная остановка оператором; при потере
 runner/SSH проверить остаточный контейнер/lease перед повторным запуском.
+
+В job видны UTC/run_id/этапы: tokenizer, lease, доставка, исполнение, диагностика,
+сжатие/проверка/выгрузка, release и валидация. Раз в минуту выводится heartbeat
+с elapsed time, а при работающем контейнере — CPU/RAM/PIDs генератора.
+Удалённый exporter пишет progress только в stderr, сохраняя stdout для tar/JSON.
+Содержимое запросов, responses и секреты в job не выводятся. Если после timeout
+runner ещё не выставил terminal `CI_JOB_STATUS`, индекс записывает эту попытку
+как failed и сохраняет её фактические measurement/SLO/telemetry результаты.
+
+Основание увеличения: `real-2915-12200`, case 204, завершил AIPerf с exit 0,
+`valid + pass`, 3958 profiling records и полной telemetry. Само исполнение
+заняло около 17 min 20 s, затем шла обработка результатов; host receipt появился
+примерно через 23 min после начала job. Старый script timeout 24 min сработал
+во время заключительной обработки/выгрузки. Это timeout CI-обвязки, а не
+подтверждение отказа inference. Действующий pipeline на `cefac737` не меняется.
 
 Результаты:
 

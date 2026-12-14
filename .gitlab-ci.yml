@@ -98,13 +98,15 @@ benchmark:real-smoke:
       allow_failure: false
 
 campaign:plan:
-  extends: .buildkit-client
+  extends: .ssh-compose-deploy
   stage: check
+  environment:
+    name: benchmark-real
   timeout: 5m
   rules:
     - if: '$CI_PIPELINE_SOURCE == "pipeline" && $CI_COMMIT_REF_PROTECTED == "true" && $AIPERF_CAMPAIGN_PROGRAM =~ /^(acceptance|day)$/'
   script:
-    - python3 deploy/ci/campaign-plan.py
+    - bash deploy/ci/prepare-campaign.sh
   artifacts:
     expire_in: 30 days
     paths: [generated/]
